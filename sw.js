@@ -1,5 +1,5 @@
 /* Opens at once from the phone, also without a connection. A new version (another NAME) is fetched whole in the background and then takes over. Data calls are never cached here. */
-const NAME = 'dootang-beta-0.0.2';
+const NAME = 'dootang-beta-0.0.3';
 const SHELL = ['./', 'styles.css', 'engine.js', 'lib.js', 'motion.js', 'app.js', 'folio.js', 'work.js', 'settings.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'logos/aapl.png', 'logos/googl.png', 'logos/kkp.png', 'logos/nvda.png', 'logos/tsla.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(NAME).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((n) => n !== NAME).map((n) => caches.delete(n)))).then(() => self.clients.claim())); });

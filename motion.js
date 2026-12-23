@@ -1,6 +1,7 @@
 'use strict';
 /* How things move and answer a touch: in-place updates, the sheet, month turning, pulling down to update. Knows nothing about jobs or money. */
 const EASE = 'cubic-bezier(.32, .72, 0, 1)', still = matchMedia('(prefers-reduced-motion: reduce)');
+const SPRING = 'linear(0, 0.049, 0.163, 0.305, 0.45, 0.585, 0.701, 0.796, 0.87, 0.925, 0.964, 0.99, 1.007, 1.015, 1.019, 1.02, 1.018, 1.016, 1.013, 1.01, 1.008, 1.005, 1.004, 1.002, 1)';
 const fade = (e, from = 0, ms = 160) => e.animate([{ opacity: from }, { opacity: 1 }], { duration: ms, easing: 'ease-out' });
 
 /* ---------- in-place updates: only what differs is touched, so focus, scrolling, pictures and running movements survive ---------- */
@@ -28,7 +29,9 @@ function kids(a, b) {
     used.add(m); return patch(m, n);
   });
   olds.forEach((n) => { if (!used.has(n)) n.remove(); });
-  out.forEach((n, i) => { if (a.childNodes[i] !== n) a.insertBefore(n, a.childNodes[i] || null); });
+  // What is new in an open form comes in softly; the parts around it are moved by the sheet.
+  const soft = a.nodeType === 1 && a.classList.contains('bd') && a.isConnected;
+  out.forEach((n, i) => { if (a.childNodes[i] !== n) a.insertBefore(n, a.childNodes[i] || null); if (soft && n.nodeType === 1 && !used.has(n)) n.animate([{ opacity: 0, transform: still.matches ? 'none' : 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE }); });
 }
 function morph(box, html) { const t = box.cloneNode(false); t.innerHTML = html; kids(box, t); }
 
@@ -49,6 +52,35 @@ function resettle(was) {
     g.append(e); document.body.append(g); g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, fill: 'forwards' }).finished.then(() => g.remove());
   });
 }
+/* ---------- a page coming in ---------- */
+/** `dir`: from the right (1) or the left (-1), after the tab that was tapped. `first`: the app opens, and the line and the month are drawn once. */
+function arrive(dir, first) {
+  const app = $('#app'); if (still.matches) { if (!first) fade(app, 0, 160); return; }
+  const L = [...app.children].filter((e) => !e.classList.contains('hd') && seen(e.getBoundingClientRect())), x = dir ? `translateX(${dir * 26}px)` : 'translateY(18px)';
+  L.slice(0, 14).forEach((e, i) => e.animate([{ transform: x, opacity: first ? .4 : 0 }, { transform: 'none', opacity: 1 }], { duration: first ? 480 : 300, delay: Math.min(i, 8) * (first ? 34 : 16), easing: EASE, fill: 'backwards' }));
+  const h = $('.hd h1', app); if (h && dir) h.animate([{ transform: `translateX(${dir * 14}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: EASE });
+  wipe($('#ch svg'), first ? 900 : 620, first ? 160 : 60);
+  if (first) { document.querySelectorAll('.cal .g .c').forEach((c, i) => c.animate([{ transform: 'scale(.7)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 320, delay: 180 + i * 13, easing: EASE, fill: 'backwards' })); roll(true); }
+}
+/** The line is drawn from the left. */
+const wipe = (svg, ms, delay = 0) => svg && !still.matches && svg.animate([{ clipPath: 'inset(-12px 100% -12px 0)' }, { clipPath: 'inset(-12px -12px -12px 0)' }], { duration: ms, delay, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'backwards' });
+/** Amounts that changed run to the new one. `data-n` holds the number, `data-d` its decimals. */
+function roll(first) {
+  document.querySelectorAll('[data-n]').forEach((e) => {
+    const to = +e.dataset.n, was = first ? 0 : e.rv, box = $('.m', e), t = box?.lastChild; e.rv = to; if (was === undefined || was === to || !t || t.nodeType !== 3 || still.matches || !seen(e.getBoundingClientRect())) return;
+    const d = +e.dataset.d || 0, end = t.data, t0 = performance.now(), ms = first ? 800 : 520, me = e.run = (e.run || 0) + 1;
+    const step = (now) => { if (e.run !== me || !t.isConnected || e.rv !== to) return; const k = Math.min(1, Math.max(0, (now - t0) / ms)); t.data = k < 1 ? nf(was + (to - was) * (1 - (1 - k) ** 4), d) : end; if (k < 1) requestAnimationFrame(step); };
+    step(t0);
+  });
+}
+/** A section folds and unfolds; what is below it goes along. Tapped again on the way, it turns back from where it is. */
+function fold({ k, h }) {
+  const t = $(`[data-key="t-${k}"]`), e = t?.nextElementSibling; if (!e) return; e.getAnimations().forEach((a) => a.id === 'fold' && a.cancel());
+  const shut = t.classList.contains('shut'), s = getComputedStyle(e), full = shut ? 0 : e.getBoundingClientRect().height, pads = shut ? {} : { paddingTop: s.paddingTop, paddingBottom: s.paddingBottom };
+  if (still.matches) { if (!shut) fade(e); return; }
+  const a = e.animate([{ height: h + 'px', opacity: shut ? 1 : h ? .5 : 0, visibility: 'visible', overflow: 'hidden', ...(shut ? {} : { paddingTop: 0, paddingBottom: 0 }) }, { height: full + 'px', opacity: shut ? 0 : 1, visibility: 'visible', overflow: 'hidden', ...pads }], { duration: 340, easing: EASE }); a.id = 'fold';
+}
+const bump = (e) => e && !still.matches && e.animate([{ transform: 'scale(1.07)' }, { transform: 'none' }], { duration: 180, easing: 'ease-out' });
 /** A key that does nothing says so. */
 const shake = (e) => e && !still.matches && e.animate([0, -5, 5, -3, 3, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 260 });
 
@@ -76,18 +108,21 @@ function showSheet(name, title, html, rec) {
   else if (other) {
     const old = body.cloneNode(true); old.classList.add('old'); old.inert = true; old.style.height = h0 + 'px'; old.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
     el.querySelectorAll('.old').forEach((e) => e.remove());
-    const sy = $('.bd', body)?.scrollTop || 0; body.innerHTML = html; el.append(old); $('.bd', old).scrollTop = sy; el.classList.remove('typing'); el.style.top = '';
+    const sy = $('.bd', body)?.scrollTop || 0; body.innerHTML = html; el.append(old); $('.bd', old).scrollTop = sy; el.classList.remove('typing'); root.setProperty('--kb', '0px');
     old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, fill: 'forwards' }).finished.then(() => old.remove(), () => {}); fade(body, 0, 150);
   } else morph(body, html);
   if (fresh) { slide(el.offsetHeight + 24, 0); if (still.matches) { el.style.transform = 'none'; el.style.opacity = 0; } el.offsetHeight; slide(0, 380); } else if (sh.out) { sh.out = false; slide(0, 380); }
   sh.out = false;
-  // Its height goes to the new content instead of jumping there. Not while the phone's keyboard is moving it.
-  el.style.height = ''; const h1 = el.offsetHeight;
-  if (!fresh && Math.abs(h1 - h0) > 1 && !still.matches && !sh.held && !el.classList.contains('typing')) {
-    el.style.transition = 'none'; el.style.height = h0 + 'px'; el.offsetHeight; el.style.transition = `transform 380ms ${EASE}, height 300ms ${EASE}`; el.style.height = h1 + 'px';
-    clearTimeout(sh.grow); sh.grow = setTimeout(() => { if (sh && sh.el === el) el.style.height = ''; }, 320);
-  }
+  if (!fresh && !el.classList.contains('typing')) { el.style.height = ''; grow(el, h0); }
+  // The rows follow each other in, a little behind the sheet itself.
+  if ((fresh || other) && !still.matches) [...$('.in:not(.old) .bd', el).children].slice(0, 12).forEach((e, i) => e.animate([{ transform: 'translateY(16px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 340, delay: (fresh ? 60 : 0) + i * 20, easing: EASE, fill: 'backwards' }));
   return fresh || other;
+}
+/** Its height goes from `h0` to what it is now, instead of jumping there. */
+function grow(el, h0) {
+  const h1 = el.offsetHeight; if (!sh || sh.el !== el || Math.abs(h1 - h0) <= 1 || still.matches || sh.held) return;
+  el.style.transition = 'none'; el.style.height = h0 + 'px'; el.offsetHeight; el.style.transition = `transform 380ms ${EASE}, height 320ms ${EASE}`; el.style.height = h1 + 'px';
+  clearTimeout(sh.grow); sh.grow = setTimeout(() => { if (sh && sh.el === el) el.style.height = ''; }, 340);
 }
 /** `loose`: put away by the owner, so it may be caught again on its way down. After saving it may not. */
 function hideSheet(loose, now) {
@@ -183,7 +218,12 @@ document.addEventListener('click', (e) => { if (block) { block = false; e.stopPr
 /* The content of a sheet pulls it down when it is already at its top; the page pulls down to update. */
 let pull = null;
 const PULL = 64; // px until letting go updates
-function pulled(px, ms) { const a = $('#app'), p = $('#ptr'); a.style.transition = p.style.transition = ms ? `transform ${ms}ms ${EASE}, opacity ${ms}ms` : 'none'; a.style.transform = px ? `translateY(${px}px)` : ''; p.style.opacity = Math.max(0, Math.min(1, (px - 18) / 26)); }
+/** The logo's line is drawn in the space that opens above the title, and its dot appears when letting go is enough. */
+function pulled(px, ms) {
+  const a = $('#app'), p = $('#ptr'), k = Math.max(0, Math.min(1, (px - 12) / (PULL - 12))); a.style.transition = p.style.transition = ms ? `transform ${ms}ms ${EASE}, opacity ${Math.min(ms, 160)}ms` : 'none';
+  a.style.transform = px ? `translateY(${px}px)` : ''; p.style.transform = `translate(-50%, ${px / 2 - 15}px) scale(${.7 + .3 * k})`; p.style.opacity = Math.min(1, k * 1.6);
+  if (px) { $('#ptr .l').style.strokeDashoffset = 101 * (1 - k); p.classList.toggle('set', px >= PULL); }
+}
 document.addEventListener('touchstart', (e) => {
   pull = null; if (e.touches.length > 1) return; const t = e.touches[0], b = { x: t.clientX, y: t.clientY, trail: [] }, el = e.target;
   if (sh && !sh.out && el.closest('.bd,.ft') && !el.closest('textarea')) pull = { ...b, kind: 'body', bd: $('.in:not(.old) .bd', sh.el) };
@@ -200,7 +240,7 @@ document.addEventListener('touchmove', (e) => {
     h.on = true;
   }
   e.preventDefault(); if (Math.abs(dy) > 6) block = true; if (grip) { clearTimeout(grip.wait); grip = null; }
-  if (h.kind === 'body') dragSheet(h.drag, t.clientY, e.timeStamp); else { h.px = rubber(Math.max(0, dy), 180); pulled(h.px, 0); $('#ptr b').textContent = syncing ? 'กำลังอัปเดตอยู่' : h.px >= PULL ? 'ปล่อยเพื่ออัปเดต' : 'ดึงลงเพื่ออัปเดต'; }
+  if (h.kind === 'body') dragSheet(h.drag, t.clientY, e.timeStamp); else { h.px = rubber(Math.max(0, dy), 180); pulled(h.px, 0); }
 }, { passive: false });
 function letGo(e) {
   const h = pull; pull = null; if (!h || !h.on) return; setTimeout(() => { block = false; }, 60);
@@ -212,5 +252,5 @@ function letGo(e) {
 document.addEventListener('touchend', letGo); document.addEventListener('touchcancel', letGo);
 
 /* ---------- the compact bar once the big title has gone, so the phone's clock always has blue behind it ---------- */
-const barOn = () => $('#bar').classList.toggle('on', scrollY > 6 && !!S);
+const barOn = () => $('#bar').classList.toggle('on', (document.body.classList.contains('lock') ? lockY : scrollY) > 6 && !!S);
 addEventListener('scroll', barOn, { passive: true });
