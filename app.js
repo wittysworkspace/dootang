@@ -330,6 +330,18 @@ function disconnect(why) {
   if (!why) Q = []; conn = S = T = null; edits++; clearTimeout(again); clearTimeout(saving); busy = ''; offline = ''; syncing = priceFail = false; tries = {}; undo = null; $('#to')?.remove(); Object.keys(older).forEach((m) => delete older[m]); ui.sheet = ''; [...$('#app').children].forEach((x) => x.remove()); shown = ''; ui.tab = 'home'; F = { kind: 'setup', url: '', token: '', err: why || '' };
   try { Object.keys(localStorage).filter((k) => k.startsWith('dt.') && !(why && k === 'dt.queue')).forEach((k) => localStorage.removeItem(k)); } catch { /* nothing stored */ }
 }
+/** The phone may end an app that was put aside. It comes back where it was, with a form that was being filled in. */
+const DRAFT = { recjob: 'job', recproj: 'proj', recmoney: 'money', dime: 'dime' };
+function keepView() {
+  if (!S || !conn) return; const form = F && DRAFT[ui.sheet] === F.kind;
+  store.set('seen', Date.now()); store.set('view', { t: Date.now(), tab: ui.tab, y: at(), ...(form ? { sheet: ui.sheet, F } : {}) });
+}
+/** Gives how far the page was scrolled. What is stored is taken away first, so that something wrong in it can spoil only one opening. */
+function lastView() {
+  const w = store.get('view'); store.set('view', null); if (!w || !PAGES[w.tab]) return 0; const old = Date.now() - w.t, soon = old < 18e5; if (soon) ui.tab = w.tab;
+  if (w.F && DRAFT[w.sheet] === w.F.kind && old < 12 * 36e5) { F = w.F; ui.sheet = w.sheet; if (F.kind === 'job') F.dated = blankJob({}).dated; ui.tab = w.tab; try { SH[ui.sheet](); } catch { F = null; ui.sheet = ''; } }
+  return soon ? w.y || 0 : 0;
+}
 function start() {
   if (location.hash.startsWith('#setup=')) {
     try { const c = JSON.parse(atob(location.hash.slice(7))); if (/^https:\/\/script\.google\.com\//.test(c.url) && c.token) { if (!conn || conn.url !== c.url) store.set('state', null); conn = { url: c.url, token: c.token }; store.set('conn', conn); } } catch { /* falls through to the setup form */ }
@@ -338,16 +350,17 @@ function start() {
   if (!conn) F = { kind: 'setup', url: '', token: '', err: '' };
   // Last saved data first, so the page is there before the network answers.
   try { const raw = conn && store.get('raw'); if (raw) adopt(raw); else { S = conn && store.get('state'); if (S) derive(); } } catch { S = T = null; }
-  draw(); sync();
+  const y = S ? lastView() : 0; draw(); if (y) live().scrollTop = y; sync();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !ui.sheet) sync(); });
   addEventListener('online', () => sync());
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (T) { clearTimeout(saving); store.set('raw', T); } store.set('seen', Date.now()); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (T) { clearTimeout(saving); store.set('raw', T); } keepView(); } });
+  addEventListener('pagehide', keepView);
   setInterval(() => { if (!document.hidden && !ui.sheet && S && !offline && S.today !== bkk().slice(0, 10)) sync(); }, 60e3); // a new day began with the app open
   if ('serviceWorker' in navigator && !local) {
     const sw = navigator.serviceWorker, first = !sw.controller; let next = false;
     sw.register('sw.js').then((r) => document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); })).catch(() => {}); // without it the app still works online
     // A new version is in place: used at once right after opening, otherwise the next time the app is put away.
-    sw.addEventListener('controllerchange', () => { if (first) return; if (performance.now() < 8e3 && !ui.sheet) { store.set('seen', Date.now()); location.reload(); } else next = true; });
+    sw.addEventListener('controllerchange', () => { if (first) return; if (performance.now() < 8e3 && !ui.sheet) { keepView(); location.reload(); } else next = true; });
     document.addEventListener('visibilitychange', () => { if (document.hidden && next && !ui.sheet) location.reload(); });
   }
 }

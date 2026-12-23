@@ -257,6 +257,14 @@ function letGo(e) {
 }
 document.addEventListener('touchend', letGo); document.addEventListener('touchcancel', letGo);
 
+/* A finger from the left edge of a sheet goes one step back, as everywhere on an iPhone. */
+let rim = null;
+$('#sheet').addEventListener('touchstart', (e) => { const t = e.touches[0]; rim = e.touches.length === 1 && t.clientX < 36 && sh && !sh.out ? { x: t.clientX, y: t.clientY, at: e.timeStamp } : null; }, { passive: true });
+$('#sheet').addEventListener('touchend', (e) => {
+  const h = rim, t = e.changedTouches[0]; rim = null; if (!h || t.clientX - h.x < 60 || Math.abs(t.clientY - h.y) > 50 || e.timeStamp - h.at > 800) return;
+  const b = $('.in:not(.old) header.h .lk', sh?.el); if (b && b.textContent === 'กลับ') b.click();
+}, { passive: true });
+
 /* ---------- a hairline under the blue bar once the page has gone under it ---------- */
 const barOn = () => $('#bar').classList.toggle('on', at() > 6 && !!S);
 // Should the phone not tell how far the bounce went, the way of the finger does.
