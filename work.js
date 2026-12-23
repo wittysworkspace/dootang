@@ -107,7 +107,7 @@ SH.pay = () => {
 SH.recproj = () => ({ title: F.id ? 'แก้ไขงานยาว' : 'เพิ่มงาน', as: 'recwork', rec: 'calm', tall: true, left: delLink(), seg: F.id ? '' : sortOf('proj'), top: amount(F.unit === 'คิว' ? 'ค่าตัวต่อคิว' : `ยอดต่อ${F.unit}`),
   body: `${nameField('โปรเจกต์อะไร')}${kinds()}${clientField()}
   <span class="f">คิดเงินเป็น</span><div class="sg st3">${[['คิว', 'รายคิว'], ['เดือน', 'รายเดือน'], ['งวด', 'เป็นงวด']].map(([k, n]) => `<button class="${F.unit === k ? 'on' : ''}" aria-pressed="${F.unit === k}" data-a="unit:${k}">${n}</button>`).join('')}</div>${taxSwitch()}
-  ${F.id ? `<button class="box sw tx3" role="switch" aria-checked="${!!F.done}" data-a="ended:1"><span>จบโปรเจกต์แล้ว<small>ซ่อนปุ่มเพิ่ม${F.unit} ประวัติยังอยู่ครบ</small></span><i></i></button>` : '<p class="nt tip">เปิดงานไว้ครั้งเดียว แล้วกดเพิ่มทีละรอบ เหมาะกับงานที่ทำหลายเดือน</p>'}`,
+  ${F.id ? `<button class="box sw tx3" role="switch" aria-checked="${!!F.done}" data-a="ended:1"><span>จบโปรเจกต์แล้ว<small>ซ่อนปุ่มเพิ่ม${F.unit} ประวัติยังอยู่ครบ</small></span><i></i>${HX}</button>` : '<p class="nt tip">เปิดงานไว้ครั้งเดียว แล้วกดเพิ่มทีละรอบ เหมาะกับงานที่ทำหลายเดือน</p>'}`,
   foot: `${keys()}${saveBar(F.id ? 'บันทึก' : 'เปิดโปรเจกต์')}` });
 
 SH.job = () => {
@@ -228,7 +228,7 @@ function clientField() {
   const C = clients(); if (F.client && !F.typing && !C.includes(F.client)) C.unshift(F.client); const type = F.typing || !C.length;
   return `<span class="f">ลูกค้า</span>${type ? `<textarea class="in one" id="cl" rows="1" name="search-client" data-f="client" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="ลูกค้า" placeholder="ลูกค้าหรือบริษัท">${esc(F.client)}</textarea>` : ''}${C.length ? cs('cl', [chip(F.typing, 'typing:1', '+ เพิ่มลูกค้า'), ...C.map((c) => chip(!F.typing && c === F.client, 'client:' + c, esc(c)))]) : ''}`;
 }
-const taxSwitch = () => `<button class="box sw tx3" role="switch" aria-checked="${!!F.tax}" data-a="taxed:1"><span>หัก ณ ที่จ่าย 3%<small>${F.tax && +F.amt ? `ได้รับจริง ${baht(Math.round(F.amt * 97) / 100)}` : 'เปิดเมื่อลูกค้าหักภาษี'}</small></span><i></i></button>`;
+const taxSwitch = () => `<button class="box sw tx3" role="switch" aria-checked="${!!F.tax}" data-a="taxed:1"><span>หัก ณ ที่จ่าย 3%<small>${F.tax && +F.amt ? `ได้รับจริง ${baht(Math.round(F.amt * 97) / 100)}` : 'เปิดเมื่อลูกค้าหักภาษี'}</small></span><i></i>${HX}</button>`;
 const sortOf = (k) => `<div class="sg so">${[['job', 'งานทั่วไป'], ['proj', 'งานยาว']].map(([v, n]) => `<button class="${k === v ? 'on' : ''}" aria-pressed="${k === v}" data-a="form:${v}">${n}</button>`).join('')}</div>`;
 const srcBtn = () => (F.text ? `<button class="src ${F.open ? 'open' : ''}" aria-expanded="${!!F.open}" data-a="srcopen:1"><span>${esc(F.text)}</span></button>` : '');
 
@@ -242,7 +242,7 @@ SH.recjob = () => {
     foot: `${F.offers?.length ? cs('hint', F.offers.map((n) => `<button data-a="amt:${n}">${baht(n)}</button>`)) : ''}${keys()}${saveBar(+F.amt ? 'บันทึกงาน' : 'บันทึก ใส่ราคาทีหลัง')}` };
 };
 SH.recmoney = () => {
-  const seen = {}, R = F.id || F.dir === 'in' ? [] : S.money.filter((x) => x.direction === 'out' && !S.noSpend.includes(x.category) && (x.who || x.note) && !seen[nameOf(x)] && (seen[nameOf(x)] = 1)).slice(0, 6);
+  const seen = {}, R = F.id || F.dir === 'in' ? [] : S.money.filter((x) => x.direction === 'out' && !S.noSpend.includes(x.category) && x.category !== 'โอนให้คนอื่น' && (x.who || x.note) && !seen[nameOf(x)] && (seen[nameOf(x)] = 1)).slice(0, 6);
   const L = CATS[F.dir].includes(F.cat) || !F.cat ? CATS[F.dir] : [F.cat, ...CATS[F.dir]], T = S.today;
   return { title: F.id ? 'แก้ไขรายการ' : 'เพิ่มรายการ', rec: 'calm', tall: true, left: delLink(), seg: `<div class="sg">${[['out', 'รายจ่าย'], ['in', 'รายรับ']].map(([k, n]) => `<button class="${F.dir === k ? 'on' : ''}" aria-pressed="${F.dir === k}" data-a="dir:${k}">${n}</button>`).join('')}</div>`, top: amount('จำนวนเงิน'),
     body: `${srcBtn()}${F.offers?.length ? `<div class="of"><span>ยอดในข้อความ</span>${cs('offer', F.offers.map((n) => chip(+F.amt === n, 'amt:' + n, exact(n))))}</div>` : ''}<textarea class="in one" id="nm" rows="1" name="search-item" data-f="name" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="ร้านหรือรายการ" placeholder="ร้านหรือรายการ (ไม่ใส่ก็ได้)">${esc(F.name)}</textarea>

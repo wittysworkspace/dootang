@@ -6,14 +6,19 @@ const pack = () => JSON.stringify([F.ownName.trim(), F.remind]), changed = () =>
 typed.set = () => draw();
 act.remind = () => { F.remind = !F.remind; };
 act.leave = () => { F.ask = !F.ask; };
+/** The connection for an icon that is added anew: the phone keeps the opening picture an icon was added with, and a new icon starts empty. */
+act.copylink = () => { const bad = () => oops('คัดลอกไม่ได้ ลองอีกครั้ง'), c = navigator.clipboard; if (!c?.writeText) { bad(); return; } c.writeText(`${conn.url}\n${conn.token}`).then(() => say('คัดลอกแล้ว เปิดไอคอนใหม่แล้วกดวางการเชื่อมต่อ'), bad); };
+const linkIn = (t) => { const [url, token] = t.trim().split(/\s+/); return /^https:\/\/script\.google\.com\/.+\/exec$/.test(url || '') && token ? { url, token } : null; };
+act.pastelink = () => { const f = F, bad = () => { if (F !== f) return; f.err = 'ไม่พบการเชื่อมต่อในที่คัดลอกไว้ เปิดไอคอนเดิม ไปที่ตั้งค่า แล้วกดคัดลอก'; draw(); }, c = navigator.clipboard; if (!c?.readText) { bad(); return; } c.readText().then((t) => { const l = linkIn(t); if (F !== f) return; if (!l) { bad(); return; } Object.assign(f, l); act.connect(); draw(); }, bad); };
 act.goodbye = () => { disconnect(); };
 SH.settings = () => {
   const errs = S.refresh?.errors || [], P = S.plan;
   return { title: 'ตั้งค่า', rec: true, tall: true,
     body: `<h3>แผน DCA</h3><div class="box"><button class="r top" data-a="plan:settings"><span><b>${P.budget > 0 ? `${whole(P.budget)} ทุกวันที่ ${P.day}` : 'ยังไม่มีแผน'}</b><small>${P.fromHabit && P.budget > 0 ? 'คิดจากที่ซื้อประจำ แตะเพื่อแก้' : 'งบ วันซื้อ และสัดส่วน'}</small></span><i class="go1">${IC.right}</i></button></div>
     <h3>สลิป</h3><label class="box fr"><span>ชื่อบัญชีของคุณ</span><input data-f="ownName" autocomplete="off" maxlength="60" placeholder="เช่น สมชาย ใจดี" value="${esc(F.ownName)}"></label><p class="nt in0">ใช้แยกสลิปเงินเข้ากับเงินออก ถ้าไม่ใส่จะนับเป็นเงินออก</p>
-    <h3>การเตือน</h3><button class="box sw" role="switch" aria-checked="${F.remind}" data-a="remind:1"><span>เตือนผ่าน Google Calendar<small>ก่อนวัน DCA และเมื่องานค้างรับครบ 30 วัน</small></span><i></i></button>
+    <h3>การเตือน</h3><button class="box sw" role="switch" aria-checked="${F.remind}" data-a="remind:1"><span>เตือนผ่าน Google Calendar<small>ก่อนวัน DCA และเมื่องานค้างรับครบ 30 วัน</small></span><i></i>${HX}</button>
     <h3>ข้อมูล</h3><div class="box"><div class="r pl"><span><b>อัปเดตล่าสุด</b><small>${S.refresh ? clock(S.refresh.at) : 'ยังไม่เคย'}</small></span><button class="lk" data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังอัปเดต' : 'อัปเดต'}</button></div>${Q.length ? `<div class="r pl"><span><b>รอส่งขึ้น Google ${Q.length} รายการ</b><small>จะส่งเองเมื่อมีอินเทอร์เน็ต</small></span></div>` : ''}${S.codes ? `<div class="r pl"><span><b>ข้ามข้อความ OTP ${S.codes} ข้อความ</b><small>ใน 30 วันล่าสุด แอปไม่เก็บข้อความเหล่านี้</small></span></div>` : ''}${errs.map((e) => `<div class="r pl"><span><b>${esc(WHAT[e.symbol] || nm(e.symbol))}</b><small>${esc(plain(e.why))}</small></span></div>`).join('')}</div>
+    ${local ? '' : `<div class="box ico"><div class="r pl"><span><b>เพิ่มไอคอนใหม่</b><small>คัดลอกการเชื่อมต่อไปวางในไอคอนใหม่ ไม่ต้องพิมพ์รหัส อย่าส่งให้คนอื่น</small></span><button class="lk" data-a="copylink:1">คัดลอก</button></div></div>`}
     ${local ? '' : F.ask ? `<div class="box ak"><p>ออกจากระบบในเครื่องนี้ใช่ไหม ข้อมูลใน Google Sheet ยังอยู่ครบ${Q.length ? ` แต่มี ${Q.length} รายการที่ยังไม่ได้ส่งขึ้น Google จะหายไป` : ''}</p><div class="bs"><button class="bt no" data-a="leave:1">ยกเลิก</button><button class="bt rd" data-a="goodbye:1">ออกจากระบบ</button></div></div>` : '<div class="box out"><button class="more rd" data-a="leave:1">ออกจากระบบ</button></div>'}<p class="ver">DooTang ${Engine.VERSION}${current() ? '' : '<br>โค้ดใน Google ยังเป็นเวอร์ชันเก่า'}</p>`,
     foot: changed() || busy || F.err ? `${errLine()}${wb('go', 'save:1', 'บันทึก', !changed())}` : '' };
 };
@@ -66,13 +71,13 @@ async function saveDime() {
 /* ---------- before there is any data ---------- */
 /** The same shape as the page that will come, so nothing jumps when it does. */
 V.wait = () => `${offline ? `<section class="card"><div class="hero em0"><strong class="k">โหลดข้อมูลไม่สำเร็จ</strong><p>${esc(offline)}</p></div><button class="go" data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังโหลด' : 'ลองใหม่'}</button></section>` : `<section class="card" aria-busy="true" aria-label="กำลังโหลด"><div class="hero"><p><span class="sk s"></span></p><strong><span class="sk"></span></strong><p><span class="sk s"></span></p></div><div id="ch"><span class="sk w"></span></div><div class="rg"><p><span class="sk s"></span><b>&nbsp;</b></p><span class="sk g"></span></div></section><div class="t"><span class="sk s"></span></div><div class="box cal"><div class="g">${['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.'].map((q) => `<span>${q}</span>`).join('')}${'<div class="c z"></div>'.repeat(20)}</div></div>`}`;
-V.setup = () => `<section class="card su"><h2>เชื่อมต่อกับ Google ของคุณ</h2><p>ทำครั้งเดียว ข้อมูลทั้งหมดเก็บอยู่ใน Google ของคุณ</p><label class="fl2"><span>URL</span><input class="in" data-f="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="https://script.google.com/…/exec" value="${esc(F.url)}"></label><label class="fl2"><span>TOKEN</span><input class="in" data-f="token" type="password" autocomplete="off" value="${esc(F.token)}"></label>${errLine()}<button class="go" id="go" data-a="connect:1" ${busy ? 'disabled' : ''}>${busy ? 'กำลังเชื่อมต่อ' : 'เชื่อมต่อ'}</button></section>`;
+V.setup = () => `<section class="card su"><h2>เชื่อมต่อกับ Google ของคุณ</h2><p>ทำครั้งเดียว ข้อมูลทั้งหมดเก็บอยู่ใน Google ของคุณ</p><label class="fl2"><span>URL</span><input class="in" data-f="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="https://script.google.com/…/exec" value="${esc(F.url)}"></label><label class="fl2"><span>TOKEN</span><input class="in" data-f="token" type="password" autocomplete="off" value="${esc(F.token)}"></label>${errLine()}<button class="go" id="go" data-a="connect:1" ${busy ? 'disabled' : ''}>${busy ? 'กำลังเชื่อมต่อ' : 'เชื่อมต่อ'}</button><button class="more" data-a="pastelink:1" ${busy ? 'disabled' : ''}>วางการเชื่อมต่อจากไอคอนเดิม</button></section>`;
 act.connect = async () => {
   const f = F, url = f.url.trim(), token = f.token.trim(); if (busy) return;
   if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) { f.err = 'URL ต้องขึ้นต้นด้วย https://script.google.com และลงท้ายด้วย /exec'; return; }
   if (!token) { f.err = 'ใส่ TOKEN ด้วย'; return; }
   busy = 'connect:1'; f.err = ''; draw(); const c = conn = { url, token };
-  try { const r = await api('snapshot', { want: 'raw' }, 90e3); if (r.raw) adopt(r.raw); store.set('conn', c); scrollTo(0, 0); } catch (e) { conn = null; F = { ...f, err: e.message }; }
+  try { const r = await api('snapshot', { want: 'raw' }, 90e3); if (r.raw) adopt(r.raw); store.set('conn', c); } catch (e) { conn = null; F = { ...f, err: e.message }; }
   busy = ''; draw(); if (conn) sync();
 };
 start();

@@ -2,7 +2,7 @@
 /* State, server calls, and the frame around the three pages. Pages register themselves in V, sheets in SH, taps in act. */
 const store0 = (k) => { try { return JSON.parse(localStorage.getItem('dt.' + k)) || {}; } catch { return {}; } };
 const V = {}, SH = {}, act = {}, typed = {};
-const ui = { tab: 'home', r: '3M', v: 'm', m: '', mm: '', shut: { aside: true, ...store0('shut') }, scrub: '', sheet: '', id: '', sy: {} };
+const ui = { tab: 'home', r: '3M', v: 'm', m: '', mm: '', shut: { aside: true, ...store0('shut') }, scrub: '', sheet: '', id: '' };
 const store = { get: (k) => { try { return JSON.parse(localStorage.getItem('dt.' + k)); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('dt.' + k, JSON.stringify(v)); } catch { /* storage full or blocked: the app still works online */ } } };
 const local = ['localhost', '127.0.0.1'].includes(location.hostname);
 let conn = local ? { url: '/api', token: '' } : store.get('conn');
@@ -162,6 +162,8 @@ const lost = (f, err) => { const what = { job: f.name, proj: f.name, lap: 'ร�
 const newId = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 /* ---------- pieces used everywhere ---------- */
+/** The phone answers a finger on a real switch with a tick that can be felt; there is no other way for a web app. The tap itself goes to the button below it. */
+const HX = bounce ? '<input type="checkbox" switch class="hx" tabindex="-1" aria-hidden="true">' : '';
 const PAGES = { home: 'พอร์ต', jobs: 'งาน', cash: 'รับจ่าย' };
 /** The first row of a page. The same buttons sit in the compact bar that stays at the top after scrolling. */
 /** The one sign that prices are on their way. What is being saved needs none: it is already on the screen. */
@@ -192,8 +194,8 @@ const oops = (text) => say(text, null, 'err');
 
 /* ---------- drawing ---------- */
 const TABS = [['home', 'chart-line'], ['jobs', 'briefcase'], ['cash', 'wallet']];
-let shown = '', lockY = 0, opener = '', drawn = '';
-const inForm = () => !!document.activeElement?.closest('.sh') && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+let shown = '', opener = '', drawn = '';
+const inForm = () => !!document.activeElement?.matches('.sh :is(input:not(.hx), textarea)');
 /** Chips and days that scroll sideways start at the chosen one; after that they stay where the owner left them. */
 const rowsAt = () => document.querySelectorAll('[data-k]').forEach((e) => { if (e.at || !e.clientWidth) return; e.at = true; const o = e.querySelector('.on'); if (o) e.scrollLeft = o.offsetLeft - e.clientWidth / 2 + o.offsetWidth / 2; });
 /** Brings the screen in line with S, F and ui. Only what differs is touched. */
@@ -201,54 +203,52 @@ const rowsAt = () => document.querySelectorAll('[data-k]').forEach((e) => { if (
 let opened = false;
 function unveil() {
   if (opened) return; opened = true; const e = $('#sp'); if (!e) return;
-  setTimeout(() => { e.classList.add('go'); document.documentElement.classList.remove('op'); wipe($('#ch svg'), 900, 120); setTimeout(() => e.remove(), 320); }, Math.max(0, (still.matches ? 300 : 760) - performance.now()));
+  setTimeout(() => { e.classList.add('go'); document.documentElement.classList.remove('op'); wipe($('#ch svg'), 900, 120); setTimeout(() => e.remove(), 320); }, Math.max(0, (window.quick ? 0 : still.matches ? 300 : 760) - performance.now()));
 }
 /* The three pages stay in place, ready, one beside the other; a tab only shows another one, where it was left. Building a page anew at every tap is what made
    the screen flash white. Each remembers what it was built from (`sig`), and is only built again when that changed. */
-const pageOf0 = (p) => $('#p-' + p) || $('#app').appendChild(Object.assign(document.createElement('div'), { id: 'p-' + p, className: 'pg', hidden: true }));
+const pageOf0 = (p) => $('#p-' + p) || $('#app').appendChild(Object.assign(document.createElement('div'), { id: 'p-' + p, className: 'pg', hidden: true, innerHTML: '<div class="pi"></div>' }));
 const viewOf = () => [ui.m, ui.v, ui.r, ui.who, ui.mm, ui.allAsk, ui.allPaid, ui.allUnread, JSON.stringify(ui.shut), innerWidth].join();
 const sigOf = () => [stamp, syncing, offline, Q.length, busy, okUntil > Date.now(), priceFail, bkk().slice(0, 10), JSON.stringify(older[ui.mm] ? [older[ui.mm].wait, older[ui.mm].err, older[ui.mm].at] : 0), viewOf()].join('|');
-function build(p) { const e = pageOf0(p), sig = sigOf(); if (e.sig === sig) return false; e.sig = sig; morph(e, V[p]()); return true; }
+function build(p) { const e = pageOf0(p), sig = sigOf(); if (e.sig === sig) return false; e.sig = sig; morph(e.firstChild, V[p]()); return true; }
 let ahead = 0, seenStamp = 0, seenView = '';
 /** The pages behind are made ready while nothing else happens, one at a time. */
 function prepare() {
   clearTimeout(ahead); ahead = setTimeout(() => { if (!S || !conn || (grip && grip.on) || ui.sheet) return; if ($('#sp')) { prepare(); return; } const p = TABS.map(([k]) => k).find((k) => k !== shown && pageOf0(k).sig !== sigOf()); if (p) { build(p); prepare(); } }, 260);
 }
-/** Behind a sheet the page is taken out of the scrolling and stands still, whatever the phone does for its keyboard. The document keeps its height:
-    when it gets shorter than the screen, the phone makes the app shorter too and shows a strip of bare background at the bottom. */
-function lock(on, y) {
-  const H = document.documentElement, b = document.body;
-  if (on) { H.style.setProperty('--y', y + 'px'); b.classList.add('lock'); H.classList.add('dim'); const h = Math.max(b.offsetHeight, screen.height + 1) + 'px'; if (H.style.height !== h) H.style.height = h; return; }
-  b.classList.remove('lock'); H.classList.remove('dim'); H.style.height = '';
-}
+/** A sheet is open. The page behind needs nothing: it stands in its own frame. The phone may have pushed the document up for its keyboard; it goes back. */
+const locked = () => document.body.classList.contains('lock');
+function lock(on) { if (locked() === on) return; document.body.classList.toggle('lock', on); document.documentElement.classList.toggle('dim', on); if (!on && scrollY) scrollTo(0, 0); }
 function draw() {
   if (inHand()) return; late = false; if (S || !conn || offline) unveil();
   const held = document.activeElement?.closest?.('[data-a]')?.dataset.a, nav = $('#nav'), page = conn && S ? ui.tab : conn ? 'wait' : 'setup', same = page === shown, e = pageOf0(page), app = $('#app');
-  const lone = page === 'wait' || page === 'setup', wasLocked = document.body.classList.contains('lock'), from = wasLocked ? lockY : scrollY, folding = ui.fold; ui.fold = null;
+  const lone = page === 'wait' || page === 'setup', wasLocked = locked(), folding = ui.fold; ui.fold = null;
   if (lone) {
-    morph(e, V[page]()); morph($('#bar'), top0(page)); if (!same) [...app.children].forEach((x) => { if (x !== e) x.remove(); }); e.hidden = false;
-    shown = page; nav.hidden = true; hideSheet(false, true); ui.sheet = ''; app.inert = $('#bar').inert = false; if (wasLocked || !same) { lock(false); scrollTo(0, 0); } return;
+    morph(e.firstChild, V[page]()); morph($('#bar'), top0(page)); if (!same) [...app.children].forEach((x) => { if (x !== e) x.remove(); }); e.hidden = false;
+    shown = page; nav.hidden = true; hideSheet(false, true); ui.sheet = ''; app.inert = $('#bar').inert = false; lock(false); return;
   }
   // Rows slide to their new place only when something came, went or changed its place. Another month or another client is simply there.
   const settle = same && !folding && seenStamp !== stamp && seenView === viewOf() && !ui.sheet, was = settle ? places() : null; seenStamp = stamp; seenView = viewOf();
   // Behind an open sheet the page is only built again when something on it changed, so that typing stays light.
   build(page);
-  if (!same) { if (V[shown]) ui.sy[shown] = from; lockY = ui.sy[page] || 0; ['wait', 'setup'].forEach((k) => $('#p-' + k)?.remove()); [...app.children].forEach((x) => { x.hidden = x !== e; }); }
+  if (!same) { ['wait', 'setup'].forEach((k) => $('#p-' + k)?.remove()); [...app.children].forEach((x) => { x.hidden = x !== e; }); }
   if (folding) fold(folding);
   shown = page; morph($('#bar'), top0(page));
   const todo = { jobs: asks().length, cash: unread().length + bigOuts().length }, at = TABS.findIndex(([k]) => k === page); nav.hidden = false;
-  morph(nav, `<i class="pill" style="transform:translateX(${at * 100}%)"></i>` + TABS.map(([k, i]) => `<button class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''} data-a="tab:${k}"><span>${IC[i]}${todo[k] ? `<em aria-label="${todo[k]} รายการรอตรวจสอบ">${todo[k]}</em>` : ''}</span>${PAGES[k]}</button>`).join(''));
+  morph(nav, `<i class="pill" style="transform:translateX(${at * 100}%)"></i>` + TABS.map(([k, i]) => `<button class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''} data-a="tab:${k}"><span>${IC[i]}${todo[k] ? `<em aria-label="${todo[k]} รายการรอตรวจสอบ">${todo[k]}</em>` : ''}</span>${PAGES[k]}${HX}</button>`).join(''));
   const open = drawSheet(), closed = !open && wasLocked;
-  if (open && !wasLocked) { lockY = same ? from : lockY; opener = held; }
+  if (open && !wasLocked) opener = held;
   app.inert = nav.inert = $('#bar').inert = open;
-  if (open) lock(true, lockY); else { if (wasLocked) lock(false); if (closed || !same) { if (scrollY !== lockY) scrollTo(0, lockY); } }
+  lock(open);
   rowsAt(); if (settle && !turning) resettle(was); roll(); turned(); barOn(); if (page === 'cash') loadMonth(monthOn()); prepare();
   // Put VoiceOver and the keyboard back where they were, when their button was replaced.
   const back = closed ? opener : held; if (back && !document.activeElement.closest('[data-a],input,textarea')) [...document.querySelectorAll('[data-a]')].find((e) => e.dataset.a === back && !e.closest('[inert],[hidden]'))?.focus({ preventScroll: true });
 }
+/** A sheet with a way back is one step deeper than the one it came from. */
+let deep0 = 0; const deep = (s) => (/>กลับ</.test(s.left || '') ? 1 : 0);
 function drawSheet() {
   const s = ui.sheet && SH[ui.sheet](), loose = ui.loose; ui.loose = false; if (!s) { ui.sheet = ''; hideSheet(loose); return false; }
-  const to = $('#to'), next = showSheet(s.as || ui.sheet, s.title, `<div class="gb"></div><header class="h">${s.left || '<span></span>'}<h2 class="${s.seg ? 'vh' : ''}">${esc(s.title)}</h2>${s.seg || ''}<button class="cl" data-a="close:1" aria-label="ปิด"><i>${IC.x}</i></button></header>${s.top ? `<div class="tp">${s.top}</div>` : ''}<div class="bd">${s.body}</div><div class="ft">${s.foot || ''}</div>`, s.rec, s.tall);
+  const to = $('#to'), next = showSheet(s.as || ui.sheet, s.title, `<div class="gb"></div><header class="h">${s.left || '<span></span>'}<h2 class="${s.seg ? 'vh' : ''}">${esc(s.title)}</h2>${s.seg || ''}<button class="cl" data-a="close:1" aria-label="ปิด"><i>${IC.x}</i></button></header>${s.top ? `<div class="tp">${s.top}</div>` : ''}<div class="bd">${s.body}</div><div class="ft">${s.foot || ''}</div>`, s.rec, s.tall, deep(s) - deep0); deep0 = deep(s);
   // What was said belongs to the page before; only words of this very moment go along.
   if (next && to && performance.now() - to.born > 300) to.remove();
   if (next) { $('.in:not(.old) .bd').scrollTop = 0; $('.in:not(.old) .cl').focus({ preventScroll: true }); }
@@ -257,17 +257,22 @@ function drawSheet() {
 
 /* ---------- taps ---------- */
 Object.assign(act, {
-  shut: (v) => { ui.fold = folded(v); ui.shut[v] = !ui.shut[v]; store.set('shut', ui.shut); }, tab: (v) => { if (ui.tab === v) scrollTo({ top: 0, behavior: still.matches ? 'auto' : 'smooth' }); ui.tab = v; }, close: () => { ui.sheet = ''; ui.loose = true; }, sync: () => { sync(true); },
+  shut: (v) => { ui.fold = folded(v); ui.shut[v] = !ui.shut[v]; store.set('shut', ui.shut); }, tab: (v) => { if (ui.tab === v) live().scrollTo({ top: 0, behavior: still.matches ? 'auto' : 'smooth' }); ui.tab = v; }, close: () => { ui.sheet = ''; ui.loose = true; }, sync: () => { sync(true); },
   undo: async () => { const u = undo; $('#to')?.remove(); if (!u) return; const { r, err, gone } = await write('undo:1', 'restore', u); if (gone) { draw(); return; } if (r) say(r.message); else say(err, u, 'err'); if (r && F) F.err = ''; if (r && (u.added?.trades || u.meta?.skips) && ui.sheet === 'round' && S.rounds.length) openRound(S.rounds[0]); draw(); }
 });
-document.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-a]'); if (!b || b.disabled) return;
+/** Keys answer the moment they are touched, like the phone's own: with two thumbs the next key goes down before the last one is up. */
+// The title takes the page back to its top.
+$('#bar').addEventListener('click', (e) => { if (!e.target.closest('button') && live()) live().scrollTo({ top: 0, behavior: still.matches ? 'auto' : 'smooth' }); });
+let keyAt = -1e4;
+document.addEventListener('pointerdown', (e) => { const b = e.target.closest('.kp [data-a]'); if (!b || e.button) return; keyAt = e.timeStamp; press1(b); });
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (!b || b.disabled || (b.closest('.kp') && e.timeStamp - keyAt < 1500)) return; press1(b); });
+function press1(b) {
   if (b.dataset.w !== undefined && (busy || Date.now() < settleUntil)) return;
   const [k, ...v] = b.dataset.a.split(':'); act[k](v.join(':')); draw();
   if (ui.shake) { shake($(ui.shake)); ui.shake = ''; }
   if (ui.bump) { bump($(ui.bump)); ui.bump = ''; }
   if (ui.focus) { $(ui.focus)?.focus({ preventScroll: true }); ui.focus = ''; }
-});
+}
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.sheet) { act.close(); draw(); } });
 // Text fields write into the form by name, without a redraw, so the keyboard stays up.
 document.addEventListener('input', (e) => { const k = e.target.dataset.f; if (k && F && e.target.type !== 'date') { F[k] = e.target.value; typed[F.kind]?.(k); } });
@@ -309,10 +314,10 @@ window.visualViewport?.addEventListener('resize', fit); window.visualViewport?.a
 document.addEventListener('focusin', () => { if (inForm() && document.activeElement.type !== 'date') typingOn(); });
 /* The phone moves the page to a field that is touched. Given the focus here instead, it does not. */
 let press = null;
-document.addEventListener('touchstart', (e) => { const t = e.touches[0]; press = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null; }, { passive: true });
-document.addEventListener('touchend', (e) => {
+$('#sheet').addEventListener('touchstart', (e) => { const t = e.touches[0]; press = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null; }, { passive: true });
+$('#sheet').addEventListener('touchend', (e) => {
   const t = e.changedTouches[0], p = press; press = null; if (!p || !e.cancelable || block || Math.hypot(t.clientX - p.x, t.clientY - p.y) > 8) return;
-  const f = e.target.closest?.('.sh textarea, .sh input, .sh label.fr'), el = f?.tagName === 'LABEL' ? $('input', f) : f; if (!el || el.type === 'date' || el === document.activeElement) return;
+  const f = e.target.closest?.('.sh textarea, .sh input:not(.hx), .sh label.fr'), el = f?.tagName === 'LABEL' ? $('input', f) : f; if (!el || el.type === 'date' || el === document.activeElement) return;
   e.preventDefault(); el.focus({ preventScroll: true }); try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* not a text field */ }
 }, { passive: false });
 // Names are one line in a field that may grow; the return key is done.
@@ -322,7 +327,7 @@ document.addEventListener('focusout', () => setTimeout(() => { if (!inForm()) ty
 
 /* ---------- start, called by the last file ---------- */
 function disconnect(why) {
-  if (!why) Q = []; conn = S = T = null; edits++; clearTimeout(again); clearTimeout(saving); busy = ''; offline = ''; ui.sy = {}; syncing = priceFail = false; tries = {}; undo = null; $('#to')?.remove(); Object.keys(older).forEach((m) => delete older[m]); ui.sheet = ''; [...$('#app').children].forEach((x) => x.remove()); shown = ''; ui.tab = 'home'; F = { kind: 'setup', url: '', token: '', err: why || '' };
+  if (!why) Q = []; conn = S = T = null; edits++; clearTimeout(again); clearTimeout(saving); busy = ''; offline = ''; syncing = priceFail = false; tries = {}; undo = null; $('#to')?.remove(); Object.keys(older).forEach((m) => delete older[m]); ui.sheet = ''; [...$('#app').children].forEach((x) => x.remove()); shown = ''; ui.tab = 'home'; F = { kind: 'setup', url: '', token: '', err: why || '' };
   try { Object.keys(localStorage).filter((k) => k.startsWith('dt.') && !(why && k === 'dt.queue')).forEach((k) => localStorage.removeItem(k)); } catch { /* nothing stored */ }
 }
 function start() {
@@ -336,13 +341,13 @@ function start() {
   draw(); sync();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !ui.sheet) sync(); });
   addEventListener('online', () => sync());
-  document.addEventListener('visibilitychange', () => { if (document.hidden && T) { clearTimeout(saving); store.set('raw', T); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (T) { clearTimeout(saving); store.set('raw', T); } store.set('seen', Date.now()); } });
   setInterval(() => { if (!document.hidden && !ui.sheet && S && !offline && S.today !== bkk().slice(0, 10)) sync(); }, 60e3); // a new day began with the app open
   if ('serviceWorker' in navigator && !local) {
     const sw = navigator.serviceWorker, first = !sw.controller; let next = false;
     sw.register('sw.js').then((r) => document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); })).catch(() => {}); // without it the app still works online
     // A new version is in place: used at once right after opening, otherwise the next time the app is put away.
-    sw.addEventListener('controllerchange', () => { if (first) return; if (performance.now() < 8e3 && !ui.sheet) location.reload(); else next = true; });
+    sw.addEventListener('controllerchange', () => { if (first) return; if (performance.now() < 8e3 && !ui.sheet) { store.set('seen', Date.now()); location.reload(); } else next = true; });
     document.addEventListener('visibilitychange', () => { if (document.hidden && next && !ui.sheet) location.reload(); });
   }
 }

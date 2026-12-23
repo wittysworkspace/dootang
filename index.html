@@ -39,14 +39,14 @@ html{background:#2862c4}html.op body{background:linear-gradient(#2862c4,#4a80d6)
 #sp .q{fill:none;stroke:#fff;stroke-width:4;animation:sp-q .5s .46s ease-out forwards}
 #sp b{display:block;overflow:hidden;margin-top:-14px;letter-spacing:-.01em}#sp b span{display:block;transform:translateY(110%);animation:sp-u .45s .24s cubic-bezier(.2,.8,.2,1) forwards}
 #sp small{height:20px;margin-top:10px;font:400 14px/20px -apple-system,sans-serif;opacity:0;animation:sp-f .4s 3.5s forwards}
-#sp.go{opacity:0;pointer-events:none}#sp.go svg{transform:scale(1.14)}
+#sp.q0>*{visibility:hidden}#sp.q0{transition-duration:.16s}#sp.go{opacity:0;pointer-events:none}#sp.go svg{transform:scale(1.14)}
 @keyframes sp-l{to{stroke-dashoffset:0}}@keyframes sp-dim{0%,100%{opacity:1}25%,75%{opacity:.28}}@keyframes sp-c{0%{stroke-dashoffset:24;opacity:0}15%{opacity:1}85%{opacity:1}100%{stroke-dashoffset:-102;opacity:0}}@keyframes sp-p{to{transform:scale(1)}}@keyframes sp-q{0%{transform:scale(1);opacity:.8}100%{transform:scale(3.4);opacity:0}}@keyframes sp-u{to{transform:none}}@keyframes sp-f{to{opacity:.85}}
 @media (prefers-reduced-motion:reduce){#sp .l{animation:none;stroke-dashoffset:0}#sp .c,#sp .q{display:none}#sp .p{animation:none;transform:none}#sp b span{animation:none;transform:none}#sp.go svg{transform:none}}
 </style>
 </head>
 <body>
 <div id="sp" role="status" aria-label="กำลังเปิด DooTang"><svg viewBox="0 0 180 180" aria-hidden="true"><path class="b" d="M30 122l37-40 27 25 56-61"/><path class="l" pathLength="100" d="M30 122l37-40 27 25 56-61"/><path class="c" pathLength="100" d="M30 122l37-40 27 25 56-61"/><circle class="p" cx="150" cy="46" r="9"/><circle class="q" cx="150" cy="46" r="9"/></svg><b><span>DooTang</span></b><small>กำลังโหลดข้อมูล</small></div>
-<script>document.documentElement.style.setProperty('--sh', (navigator.standalone || matchMedia('(display-mode: standalone)').matches ? Math.max(screen.width, screen.height) : 0) + 'px'); setTimeout(() => document.getElementById("sp")?.remove(), 20000); // whatever happens, it does not stay</script>
+<script>document.documentElement.style.setProperty('--sh', (navigator.standalone || matchMedia('(display-mode: standalone)').matches ? Math.max(screen.width, screen.height) : 0) + 'px'); /* Back within half an hour: straight to the page, as an app that was only put aside. */ try { window.quick = Date.now() - (JSON.parse(localStorage.getItem('dt.seen')) || 0) < 18e5 && !!localStorage.getItem('dt.raw'); } catch { /* the logo is shown */ } if (window.quick) document.getElementById('sp').classList.add('q0'); setTimeout(() => document.getElementById("sp")?.remove(), 20000); // whatever happens, it does not stay</script>
 <link rel="stylesheet" href="styles.css">
 <div id="ptr" aria-hidden="true"><svg viewBox="0 0 180 180"><path class="b" d="M30 122l37-40 27 25 56-61"/><path class="l" pathLength="100" d="M30 122l37-40 27 25 56-61"/><circle cx="150" cy="46" r="13"/></svg></div>
 <header class="tb" id="bar"></header>

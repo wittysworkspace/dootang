@@ -37,7 +37,7 @@ function morph(box, html) { const t = box.cloneNode(false); t.innerHTML = html; 
 
 /* ---------- things that moved because something above them came or went slide there; what left fades out ---------- */
 const PARTS = '.card,.t,.qa,.box,.mv,.wh,.nt,.dy,.r,.more,.nb';
-const live = () => $('#app > .pg:not([hidden])'), parts = () => [...live().querySelectorAll(PARTS)].filter((e) => !e.parentElement.closest(PARTS));
+const live = () => $('#app > .pg:not([hidden])'), at = () => live()?.scrollTop || 0, parts = () => [...live().querySelectorAll(PARTS)].filter((e) => !e.parentElement.closest(PARTS));
 const seen = (r) => r.height && r.bottom > 0 && r.top < innerHeight;
 const places = () => new Map(parts().map((e) => [e, e.getBoundingClientRect()]));
 function resettle(was) {
@@ -97,7 +97,7 @@ function slide(y, ms) {
 }
 const lowered = () => new DOMMatrix(getComputedStyle(sh.el).transform).m42;
 /** Shows sheet `name`. The same name again only updates it; another name keeps the piece and cross-fades what is in it. */
-function showSheet(name, title, html, rec, tall) {
+function showSheet(name, title, html, rec, tall, way = 0) {
   const box = $('#sheet'), fresh = !sh, other = !fresh && (sh.name !== name || sh.out);
   if (fresh) {
     box.innerHTML = '<div class="ov" data-a="close:1"></div><div class="sh" role="dialog" aria-modal="true"><div class="in"></div></div>';
@@ -110,7 +110,8 @@ function showSheet(name, title, html, rec, tall) {
     const old = body.cloneNode(true); old.classList.add('old'); old.inert = true; old.style.height = h0 + 'px'; old.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
     el.querySelectorAll('.old').forEach((e) => e.remove());
     const sy = $('.bd', body)?.scrollTop || 0; body.innerHTML = html; el.append(old); $('.bd', old).scrollTop = sy; el.classList.remove('typing'); root.setProperty('--kb', '0px');
-    old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, fill: 'forwards' }).finished.then(() => old.remove(), () => {}); fade(body, 0, 150);
+    const x = still.matches ? 0 : way * 44; // one step deeper comes from the right, going back from the left
+    old.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${-x}px)` }], { duration: x ? 110 : 140, fill: 'forwards' }).finished.then(() => old.remove(), () => {}); body.animate([{ opacity: 0, transform: `translateX(${x}px)` }, { opacity: x ? .15 : .5, offset: x ? .12 : .5 }, { opacity: 1, transform: 'none' }], { duration: x ? 280 : 150, easing: x ? EASE : 'ease-out' });
   } else morph(body, html);
   if (fresh) { slide(el.offsetHeight + 24, 0); if (still.matches) { el.style.transform = 'none'; el.style.opacity = 0; } el.offsetHeight; slide(0, 380); } else if (sh.out) { sh.out = false; slide(0, 380); }
   sh.out = false;
@@ -218,21 +219,23 @@ function lift(e) {
 document.addEventListener('pointerup', lift); document.addEventListener('pointercancel', lift);
 document.addEventListener('click', (e) => { if (block) { block = false; e.stopPropagation(); e.preventDefault(); } }, true);
 
-/* The content of a sheet pulls it down when it is already at its top; the page pulls down to update. */
+/* The content of a sheet pulls it down when it is already at its top; the page pulls down to update. On an iPhone the page does that by its own bounce: nothing
+   here holds up the start of a scroll, because nothing outside the sheet may stop one. Elsewhere the page is moved by hand. */
+const bounce = window.asPhone || CSS.supports('-webkit-touch-callout', 'none');
 let pull = null;
 const PULL = 64; // px until letting go updates
 /** The logo's line is drawn in the space that opens above the title, and its dot appears when letting go is enough. */
 function pulled(px, ms) {
   const a = $('#app'), p = $('#ptr'), k = Math.max(0, Math.min(1, (px - 12) / (PULL - 12))); a.style.transition = p.style.transition = ms ? `transform ${ms}ms ${EASE}, opacity ${Math.min(ms, 160)}ms` : 'none';
-  a.style.transform = px ? `translateY(${px}px)` : ''; p.style.transform = `translate(-50%, ${px / 2 - 15}px) scale(${.7 + .3 * k})`; p.style.opacity = Math.min(1, k * 1.6);
+  if (!bounce) a.style.transform = px ? `translateY(${px}px)` : ''; p.style.transform = `translate(-50%, ${px / 2 - 15}px) scale(${.7 + .3 * k})`; p.style.opacity = Math.min(1, k * 1.6);
   if (px) { $('#ptr .l').style.strokeDashoffset = 101 * (1 - k); p.classList.toggle('set', px >= PULL); }
 }
 document.addEventListener('touchstart', (e) => {
   pull = null; if (e.touches.length > 1) return; const t = e.touches[0], b = { x: t.clientX, y: t.clientY, trail: [] }, el = e.target;
-  if (sh && !sh.out && el.closest('.bd,.ft') && !el.closest('textarea')) pull = { ...b, kind: 'body', bd: $('.in:not(.old) .bd', sh.el) };
-  else if (!sh && S && conn && scrollY <= 0 && el.closest('#app,#bar') && !el.closest('.sg')) pull = { ...b, kind: 'page' };
+  if (sh && !sh.out && el.closest('.bd,.ft') && !el.closest('textarea,.kp')) pull = { ...b, kind: 'body', bd: $('.in:not(.old) .bd', sh.el) };
+  else if (!sh && S && conn && at() <= 0 && el.closest('#app,#bar') && !el.closest('.sg')) pull = { ...b, kind: bounce ? 'bounce' : 'page' };
 }, { passive: true });
-document.addEventListener('touchmove', (e) => {
+(bounce ? $('#sheet') : document).addEventListener('touchmove', (e) => {
   const h = pull; if (!h) return; const t = e.touches[0], dx = t.clientX - h.x, dy = t.clientY - h.y;
   if (!h.on) {
     if (Math.abs(dx) > Math.abs(dy)) { pull = null; return; }
@@ -246,7 +249,7 @@ document.addEventListener('touchmove', (e) => {
   if (h.kind === 'body') dragSheet(h.drag, t.clientY, e.timeStamp); else { h.px = rubber(Math.max(0, dy), 180); pulled(h.px, 0); }
 }, { passive: false });
 function letGo(e) {
-  const h = pull; pull = null; if (!h || !h.on) return; setTimeout(() => { block = false; }, 60);
+  const h = pull; pull = null; if (h?.kind === 'bounce' && e.type === 'touchend' && Math.max(-at(), h.far || 0) >= PULL) { sync(true); return; } if (!h || !h.on) return; setTimeout(() => { block = false; }, 60);
   if (h.kind === 'body') { dropSheet(h.drag, e.changedTouches[0].clientY, e.timeStamp, e.type === 'touchcancel'); return; }
   if (h.px < PULL || e.type === 'touchcancel') { pulled(0, 260); return; }
   // The page goes back at once; the ring beside the title tells the rest, and a line at the bottom what came.
@@ -255,5 +258,8 @@ function letGo(e) {
 document.addEventListener('touchend', letGo); document.addEventListener('touchcancel', letGo);
 
 /* ---------- a hairline under the blue bar once the page has gone under it ---------- */
-const barOn = () => $('#bar').classList.toggle('on', (document.body.classList.contains('lock') ? lockY : scrollY) > 6 && !!S);
-addEventListener('scroll', barOn, { passive: true });
+const barOn = () => $('#bar').classList.toggle('on', at() > 6 && !!S);
+// Should the phone not tell how far the bounce went, the way of the finger does.
+if (bounce) document.addEventListener('touchmove', (e) => { if (pull?.kind === 'bounce') pull.far = rubber(Math.max(0, e.touches[0].clientY - pull.y), 180); }, { passive: true });
+let low = false; // the logo is out
+document.addEventListener('scroll', (e) => { if (!e.target.classList?.contains('pg') || e.target.hidden) return; barOn(); if (bounce) { const px = Math.max(0, -at()); if (px || low) { low = px > 0; pulled(S && conn ? px : 0, 0); } } }, { passive: true, capture: true });
