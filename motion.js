@@ -31,13 +31,13 @@ function kids(a, b) {
   olds.forEach((n) => { if (!used.has(n)) n.remove(); });
   // What is new in an open form comes in softly; the parts around it are moved by the sheet.
   const soft = a.nodeType === 1 && a.classList.contains('bd') && a.isConnected;
-  out.forEach((n, i) => { if (a.childNodes[i] !== n) a.insertBefore(n, a.childNodes[i] || null); if (soft && n.nodeType === 1 && !used.has(n)) n.animate([{ opacity: 0, transform: still.matches ? 'none' : 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE }); });
+  out.forEach((n, i) => { if (a.childNodes[i] !== n) a.insertBefore(n, a.childNodes[i] || null); if (soft && n.nodeType === 1 && !used.has(n)) fade(n, 0, 180); });
 }
 function morph(box, html) { const t = box.cloneNode(false); t.innerHTML = html; kids(box, t); }
 
 /* ---------- things that moved because something above them came or went slide there; what left fades out ---------- */
 const PARTS = '.card,.t,.qa,.box,.mv,.wh,.nt,.dy,.r,.more,.nb';
-const parts = () => [...$('#app').querySelectorAll(PARTS)].filter((e) => !e.parentElement.closest(PARTS));
+const live = () => $('#app > .pg:not([hidden])'), parts = () => [...live().querySelectorAll(PARTS)].filter((e) => !e.parentElement.closest(PARTS));
 const seen = (r) => r.height && r.bottom > 0 && r.top < innerHeight;
 const places = () => new Map(parts().map((e) => [e, e.getBoundingClientRect()]));
 function resettle(was) {
@@ -52,33 +52,34 @@ function resettle(was) {
     g.append(e); document.body.append(g); g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, fill: 'forwards' }).finished.then(() => g.remove());
   });
 }
-/* ---------- a page coming in ---------- */
-/** `dir`: from the right (1) or the left (-1), after the tab that was tapped. `first`: the app opens, and the line and the month are drawn once. */
-function arrive(dir, first) {
-  const app = $('#app'); if (still.matches) { if (!first) fade(app, 0, 160); return; }
-  const L = [...app.children].filter((e) => !e.classList.contains('hd') && seen(e.getBoundingClientRect())), x = dir ? `translateX(${dir * 26}px)` : 'translateY(18px)';
-  L.slice(0, 14).forEach((e, i) => e.animate([{ transform: x, opacity: first ? .4 : 0 }, { transform: 'none', opacity: 1 }], { duration: first ? 480 : 300, delay: Math.min(i, 8) * (first ? 34 : 16), easing: EASE, fill: 'backwards' }));
-  const h = $('.hd h1', app); if (h && dir) h.animate([{ transform: `translateX(${dir * 14}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: EASE });
-  wipe($('#ch svg'), first ? 900 : 620, first ? 160 : 60);
-  if (first) { document.querySelectorAll('.cal .g .c').forEach((c, i) => c.animate([{ transform: 'scale(.7)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 320, delay: 180 + i * 13, easing: EASE, fill: 'backwards' })); roll(true); }
-}
-/** The line is drawn from the left. */
+/** The line is drawn from the left, once, when the app opens. */
 const wipe = (svg, ms, delay = 0) => svg && !still.matches && svg.animate([{ clipPath: 'inset(-12px 100% -12px 0)' }, { clipPath: 'inset(-12px -12px -12px 0)' }], { duration: ms, delay, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'backwards' });
-/** Amounts that changed run to the new one. `data-n` holds the number, `data-d` its decimals. */
-function roll(first) {
-  document.querySelectorAll('[data-n]').forEach((e) => {
-    const to = +e.dataset.n, was = first ? 0 : e.rv, box = $('.m', e), t = box?.lastChild; e.rv = to; if (was === undefined || was === to || !t || t.nodeType !== 3 || still.matches || !seen(e.getBoundingClientRect())) return;
-    const d = +e.dataset.d || 0, end = t.data, t0 = performance.now(), ms = first ? 800 : 520, me = e.run = (e.run || 0) + 1;
-    const step = (now) => { if (e.run !== me || !t.isConnected || e.rv !== to) return; const k = Math.min(1, Math.max(0, (now - t0) / ms)); t.data = k < 1 ? nf(was + (to - was) * (1 - (1 - k) ** 4), d) : end; if (k < 1) requestAnimationFrame(step); };
+/** An amount that changed runs to the new one; one that is seen for the first time is simply there. `data-n` holds the number, `data-d` its decimals. */
+function roll() {
+  live().querySelectorAll('[data-n]').forEach((e) => {
+    const to = +e.dataset.n, was = e.rv, same = e.rk === e.dataset.v, box = $('.m', e), t = box?.lastChild; e.rv = to; e.rk = e.dataset.v; if (was === undefined || was === to || !same || !t || t.nodeType !== 3 || still.matches || !seen(e.getBoundingClientRect())) return;
+    const d = +e.dataset.d || 0, end = t.data, t0 = performance.now(), me = e.run = (e.run || 0) + 1;
+    const step = (now) => { if (e.run !== me || !t.isConnected || e.rv !== to) return; const k = Math.min(1, Math.max(0, (now - t0) / 480)); t.data = k < 1 ? nf(was + (to - was) * (1 - (1 - k) ** 4), d) : end; if (k < 1) requestAnimationFrame(step); };
     step(t0);
   });
 }
-/** A section folds and unfolds; what is below it goes along. Tapped again on the way, it turns back from where it is. */
-function fold({ k, h }) {
-  const t = $(`[data-key="t-${k}"]`), e = t?.nextElementSibling; if (!e) return; e.getAnimations().forEach((a) => a.id === 'fold' && a.cancel());
-  const shut = t.classList.contains('shut'), s = getComputedStyle(e), full = shut ? 0 : e.getBoundingClientRect().height, pads = shut ? {} : { paddingTop: s.paddingTop, paddingBottom: s.paddingBottom };
+/** Where things stand before a section folds or unfolds. */
+function folded(k) {
+  const e = $(`[data-key="t-${k}"]`)?.nextElementSibling; if (!e) return null; const next = e.nextElementSibling, r = e.getBoundingClientRect(), s = getComputedStyle(e);
+  return { k, top: r.top - parseFloat(s.marginTop), h: r.height, mt: parseFloat(s.marginTop), y: next ? next.getBoundingClientRect().top : r.bottom };
+}
+/** A section folds and unfolds. The new layout is in place at once; what stands below only slides there, which a phone does without effort. */
+function fold({ k, top, h, mt, y }) {
+  const t = $(`[data-key="t-${k}"]`), e = t?.nextElementSibling; if (!e) return; const shut = t.classList.contains('shut'), after = []; for (let n = e.nextElementSibling; n; n = n.nextElementSibling) after.push(n);
+  [e, ...after].forEach((x) => x.getAnimations().forEach((a) => a.id === 'fold' && a.cancel())); e.classList.remove('folding'); e.style.marginBottom = '';
   if (still.matches) { if (!shut) fade(e); return; }
-  const a = e.animate([{ height: h + 'px', opacity: shut ? 1 : h ? .5 : 0, visibility: 'visible', overflow: 'hidden', ...(shut ? {} : { paddingTop: 0, paddingBottom: 0 }) }, { height: full + 'px', opacity: shut ? 0 : 1, visibility: 'visible', overflow: 'hidden', ...pads }], { duration: 340, easing: EASE }); a.id = 'fold';
+  const next = after[0], now = next ? next.getBoundingClientRect().top : e.getBoundingClientRect().bottom, full = shut ? h : e.getBoundingClientRect().height, o = { duration: 320, easing: EASE, id: 'fold' };
+  // On its way out it keeps its size, but takes no room.
+  if (shut) { e.classList.add('folding'); const s = getComputedStyle(e); e.style.marginBottom = -(e.offsetHeight + parseFloat(s.marginTop)) + 'px'; }
+  const d = y - now, open = shut ? 0 : Math.max(0, Math.min(full, y - top - mt));
+  after.forEach((n) => { const r = n.getBoundingClientRect(); if (Math.min(r.top, r.top + d) < innerHeight) n.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], o); });
+  const side = '-24px', a = e.animate(shut ? [{ clipPath: `inset(${side} ${side} 0 ${side})`, opacity: 1 }, { clipPath: `inset(${side} ${side} 100% ${side})`, opacity: 0 }] : [{ clipPath: `inset(${side} ${side} ${full - open}px ${side})`, opacity: open ? 1 : .3 }, { clipPath: `inset(${side})`, opacity: 1 }], o);
+  a.finished.then(() => { e.classList.remove('folding'); e.style.marginBottom = ''; }, () => {});
 }
 const bump = (e) => e && !still.matches && e.animate([{ transform: 'scale(1.07)' }, { transform: 'none' }], { duration: 180, easing: 'ease-out' });
 /** A key that does nothing says so. */
@@ -96,14 +97,14 @@ function slide(y, ms) {
 }
 const lowered = () => new DOMMatrix(getComputedStyle(sh.el).transform).m42;
 /** Shows sheet `name`. The same name again only updates it; another name keeps the piece and cross-fades what is in it. */
-function showSheet(name, title, html, rec) {
+function showSheet(name, title, html, rec, tall) {
   const box = $('#sheet'), fresh = !sh, other = !fresh && (sh.name !== name || sh.out);
   if (fresh) {
     box.innerHTML = '<div class="ov" data-a="close:1"></div><div class="sh" role="dialog" aria-modal="true"><div class="in"></div></div>';
     sh = { ov: box.firstChild, el: box.lastChild };
   }
-  const { el } = sh, h0 = el.offsetHeight, body = $('.in:not(.old)', el);
-  clearTimeout(sh.end); sh.name = name; el.classList.toggle('rec', !!rec); el.classList.toggle('calm', rec === 'calm'); el.setAttribute('aria-label', title);
+  const { el } = sh, h0 = el.offsetHeight, body = $('.in:not(.old)', el), f0 = fresh ? 0 : $('.ft', body)?.offsetHeight || 0;
+  clearTimeout(sh.end); sh.name = name; el.classList.toggle('rec', !!rec); el.classList.toggle('calm', rec === 'calm'); el.classList.toggle('tall', !!tall); el.setAttribute('aria-label', title);
   if (fresh) body.innerHTML = html;
   else if (other) {
     const old = body.cloneNode(true); old.classList.add('old'); old.inert = true; old.style.height = h0 + 'px'; old.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
@@ -113,9 +114,11 @@ function showSheet(name, title, html, rec) {
   } else morph(body, html);
   if (fresh) { slide(el.offsetHeight + 24, 0); if (still.matches) { el.style.transform = 'none'; el.style.opacity = 0; } el.offsetHeight; slide(0, 380); } else if (sh.out) { sh.out = false; slide(0, 380); }
   sh.out = false;
-  if (!fresh && !el.classList.contains('typing')) { el.style.height = ''; grow(el, h0); }
-  // The rows follow each other in, a little behind the sheet itself.
-  if ((fresh || other) && !still.matches) [...$('.in:not(.old) .bd', el).children].slice(0, 12).forEach((e, i) => e.animate([{ transform: 'translateY(16px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 340, delay: (fresh ? 60 : 0) + i * 20, easing: EASE, fill: 'backwards' }));
+  if (!fresh) {
+    el.style.height = ''; grow(el, h0);
+    // The keypad comes up from below with everything that stands on it.
+    const ft = $('.in:not(.old) .ft', el), d = ft.offsetHeight - f0; if (tall && !other && d > 60 && !still.matches) ft.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 280, easing: EASE });
+  }
   return fresh || other;
 }
 /** Its height goes from `h0` to what it is now, instead of jumping there. */
@@ -227,7 +230,7 @@ function pulled(px, ms) {
 document.addEventListener('touchstart', (e) => {
   pull = null; if (e.touches.length > 1) return; const t = e.touches[0], b = { x: t.clientX, y: t.clientY, trail: [] }, el = e.target;
   if (sh && !sh.out && el.closest('.bd,.ft') && !el.closest('textarea')) pull = { ...b, kind: 'body', bd: $('.in:not(.old) .bd', sh.el) };
-  else if (!sh && S && conn && scrollY <= 0 && el.closest('#app') && !el.closest('.sg')) pull = { ...b, kind: 'page' };
+  else if (!sh && S && conn && scrollY <= 0 && el.closest('#app,#bar') && !el.closest('.sg')) pull = { ...b, kind: 'page' };
 }, { passive: true });
 document.addEventListener('touchmove', (e) => {
   const h = pull; if (!h) return; const t = e.touches[0], dx = t.clientX - h.x, dy = t.clientY - h.y;
@@ -251,6 +254,6 @@ function letGo(e) {
 }
 document.addEventListener('touchend', letGo); document.addEventListener('touchcancel', letGo);
 
-/* ---------- the compact bar once the big title has gone, so the phone's clock always has blue behind it ---------- */
+/* ---------- a hairline under the blue bar once the page has gone under it ---------- */
 const barOn = () => $('#bar').classList.toggle('on', (document.body.classList.contains('lock') ? lockY : scrollY) > 6 && !!S);
 addEventListener('scroll', barOn, { passive: true });

@@ -52,7 +52,7 @@ function scrub(x) {
   if (d === ui.scrub) return;
   ui.scrub = d; $('#ch').classList.toggle('on', on); const [a, b] = P[i];
   $('#ch .pt').setAttribute('cx', a); $('#ch .pt').setAttribute('cy', b); $('#ch .ru').setAttribute('d', on ? `M${a} 14V${CHART}` : '');
-  $('#hero').innerHTML = hero(); $('.rg p').innerHTML = reach();
+  $('.hero').innerHTML = hero(); $('.rg p').innerHTML = reach();
 }
 /** The old line bends into the new one. */
 let bend = 0, bent = null; // `bent`: the shape of this moment, so that a range chosen meanwhile starts from there
@@ -67,10 +67,12 @@ function morphLine(from) {
 
 /* ---------- the calendar ---------- */
 const heat = (n, big) => (!Math.round(n) ? 'z' : (n > 0 ? 'u' : 'd') + (Math.abs(n) > big ? ' h' : ''));
+/** An amount for a small cell, with its ฿. A long one is set a little smaller, so that it always fits. */
+const money = (n) => { const t = `${sg(n)}฿${short(n)}`; return `<b class="${t.length > 6 ? 'sm1' : ''}">${t}</b>`; };
 /** One page of the calendar: the working days of month `m`, or the twelve months of its year. Weeks that have not begun are left out. */
 function calPage(m) {
-  if (ui.v === 'y') return `<div class="g y" data-key="y${m.slice(0, 4)}">${MONF.map((n, i) => { const k = `${m.slice(0, 4)}-${String(i + 1).padStart(2, '0')}`, v = sumM(k); return k >= FIRSTM && k <= LASTM ? `<button class="c ${heat(v, BIGM)}" data-a="month:${k}" aria-label="${n} ${signed(v)}"><small>${n}</small><b>${sg(v)}${short(v)}</b></button>` : `<div class="c"><small>${n}</small></div>`; }).join('')}</div>`;
-  const day = (d) => { const x = BY[d]; return !d ? '<i></i>' : !x ? `<div class="c"><small>${+d.slice(8)}</small></div>` : `<button class="c ${heat(x.pl, BIG)} ${x === LAST ? 'now' : ''}" data-a="day:${d}" aria-label="${full(d)} ${signed(x.pl)}"><small>${+d.slice(8)}</small><b>${sg(x.pl)}${short(x.pl)}</b></button>`; };
+  if (ui.v === 'y') return `<div class="g y" data-key="y${m.slice(0, 4)}">${MONF.map((n, i) => { const k = `${m.slice(0, 4)}-${String(i + 1).padStart(2, '0')}`, v = sumM(k); return k >= FIRSTM && k <= LASTM ? `<button class="c ${heat(v, BIGM)}" data-a="month:${k}" aria-label="${n} ${signed(v)}"><small>${n}</small>${money(v)}</button>` : `<div class="c"><small>${n}</small></div>`; }).join('')}</div>`;
+  const day = (d) => { const x = BY[d]; return !d ? '<i></i>' : !x ? `<div class="c"><small>${+d.slice(8)}</small></div>` : `<button class="c ${heat(x.pl, BIG)} ${x === LAST ? 'now' : ''}" data-a="day:${d}" aria-label="${full(d)} ${signed(x.pl)}"><small>${+d.slice(8)}</small>${money(x.pl)}</button>`; };
   const until = [bkk().slice(0, 10), LAST.d].sort()[1], W = weeks(m).map((w) => w.slice(0, 5)).filter((w) => w.some(Boolean)), begun = W.filter((w) => w.find(Boolean) <= until);
   return `<div class="g" data-key="${m}">${['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.'].map((q) => `<span>${q}</span>`).join('')}${(begun.length ? begun : W.slice(0, 1)).flat().map(day).join('')}</div>`;
 }
@@ -125,10 +127,10 @@ function foot() {
   return `${far ? '<div class="gap"></div>' + note(until, 'dime:1', 'เพิ่มจาก Dime') : ''}${L.length ? `<p class="nt end">${L.join('<br>')}</p>` : ''}`;
 }
 V.home = () => {
-  if (!LAST) return `${hd()}<section class="card"><div id="hero" class="em0"><strong class="k">${S.trades.length ? 'ยังโหลดราคาไม่ได้' : 'ยังไม่มีรายการซื้อ'}</strong><p>${S.trades.length ? `มีรายการซื้อ ${S.trades.length} รายการ ลองอัปเดตราคาอีกครั้ง` : 'เพิ่มรายการจาก Dime แล้วจะเห็นกำไรรายวัน กราฟ และปฏิทิน'}</p></div>${S.trades.length ? `<button class="go" data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังอัปเดต' : 'อัปเดตราคา'}</button>` : '<button class="go" data-a="dime:1">เพิ่มจาก Dime</button>'}</section>`;
+  if (!LAST) return `${hd()}<section class="card"><div class="hero em0"><strong class="k">${S.trades.length ? 'ยังโหลดราคาไม่ได้' : 'ยังไม่มีรายการซื้อ'}</strong><p>${S.trades.length ? `มีรายการซื้อ ${S.trades.length} รายการ ลองอัปเดตราคาอีกครั้ง` : 'เพิ่มรายการจาก Dime แล้วจะเห็นกำไรรายวัน กราฟ และปฏิทิน'}</p></div>${S.trades.length ? `<button class="go" data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังอัปเดต' : 'อัปเดตราคา'}</button>` : '<button class="go" data-a="dime:1">เพิ่มจาก Dime</button>'}</section>`;
   const mv = [...H].sort((a, b) => Math.abs(LAST.by[b.symbol] || 0) - Math.abs(LAST.by[a.symbol] || 0));
   return `${hd()}
-  <section class="card" id="big"><div id="hero" data-v="${LAST.d}">${hero()}</div><div id="ch">${chart()}</div><div class="rg"><p data-v="${ui.r}">${reach()}</p><div class="sg">${RANGES.map(([k, n]) => `<button class="${ui.r === k ? 'on' : ''}" aria-pressed="${ui.r === k}" data-a="r:${k}">${n}</button>`).join('')}</div></div></section>
+  <section class="card" id="big"><div class="hero" data-v="${LAST.d}">${hero()}</div><div id="ch">${chart()}</div><div class="rg"><p data-v="${ui.r}">${reach()}</p><div class="sg">${RANGES.map(([k, n]) => `<button class="${ui.r === k ? 'on' : ''}" aria-pressed="${ui.r === k}" data-a="r:${k}">${n}</button>`).join('')}</div></div></section>
   ${failed()}${askRound()}${cal()}
   ${mv.length ? sec('mv', `ขึ้นลง${isNow() ? 'วันนี้' : ' ' + wdm(LAST.d)}`) + `<div class="mv" data-k="mv">${mv.map((h) => { const v = LAST.by[h.symbol] || 0; return `<button data-a="asset:${esc(h.symbol)}" data-key="mv-${esc(h.symbol)}"><b>${esc(h.name)}</b><small>${whole(h.mv)}</small>${mini(S.spark[h.symbol], 84, 34, true)}<span class="chip ${tone(v)}">${arr(v)}${cur(v)}</span></button>`; }).join('')}</div>` : ''}
   ${nextBuy()}

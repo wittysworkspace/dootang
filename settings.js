@@ -9,7 +9,7 @@ act.leave = () => { F.ask = !F.ask; };
 act.goodbye = () => { disconnect(); };
 SH.settings = () => {
   const errs = S.refresh?.errors || [], P = S.plan;
-  return { title: 'ตั้งค่า', rec: true,
+  return { title: 'ตั้งค่า', rec: true, tall: true,
     body: `<h3>แผน DCA</h3><div class="box"><button class="r top" data-a="plan:settings"><span><b>${P.budget > 0 ? `${whole(P.budget)} ทุกวันที่ ${P.day}` : 'ยังไม่มีแผน'}</b><small>${P.fromHabit && P.budget > 0 ? 'คิดจากที่ซื้อประจำ แตะเพื่อแก้' : 'งบ วันซื้อ และสัดส่วน'}</small></span><i class="go1">${IC.right}</i></button></div>
     <h3>สลิป</h3><label class="box fr"><span>ชื่อบัญชีของคุณ</span><input data-f="ownName" autocomplete="off" maxlength="60" placeholder="เช่น สมชาย ใจดี" value="${esc(F.ownName)}"></label><p class="nt in0">ใช้แยกสลิปเงินเข้ากับเงินออก ถ้าไม่ใส่จะนับเป็นเงินออก</p>
     <h3>การเตือน</h3><button class="box sw" role="switch" aria-checked="${F.remind}" data-a="remind:1"><span>เตือนผ่าน Google Calendar<small>ก่อนวัน DCA และเมื่องานค้างรับครบ 30 วัน</small></span><i></i></button>
@@ -36,7 +36,7 @@ const commas = (n) => Number(n).toLocaleString('en-US');
 typed.plan = (k) => { const el = document.activeElement; if (k === 'budget' && /^[\d,]+$/.test(F.budget) && el.selectionEnd === F.budget.length) F.budget = commas(num(F.budget)); draw(); };
 SH.plan = () => {
   const box = (k, label, unit, mode) => `<label class="fr"><span>${label}</span><input data-f="${k}" inputmode="${mode}" autocomplete="off" value="${esc(F[k])}"><i>${unit}</i></label>`;
-  return { title: 'แผน DCA', rec: true, left: F.from ? '<button class="lk" data-a="unplan:1">กลับ</button>' : '',
+  return { title: 'แผน DCA', rec: true, tall: true, left: F.from ? '<button class="lk" data-a="unplan:1">กลับ</button>' : '',
     body: `<div class="box">${box('budget', 'งบต่อเดือน', 'บาท', 'decimal')}${box('day', 'ซื้อทุกวันที่', '', 'numeric')}</div><h3>สัดส่วน</h3><div class="box">${F.list.map((s) => `<label class="r fr" data-key="${esc(s.symbol)}">${logo(s.symbol, s.name)}<b>${esc(s.name)}</b><span><input data-f="t:${esc(s.symbol)}" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="สัดส่วน ${esc(s.name)} เปอร์เซ็นต์" value="${esc(F['t:' + s.symbol])}"><i>%</i></span></label>`).join('')}</div><p class="nt in0">รวมกันต้องได้ 100% แอปช่วยแบ่งเงินเท่านั้น ไม่ใช่คำแนะนำการลงทุน</p>`,
     foot: `<p id="tot" class="${whole100() ? '' : 'dn'}" role="status">${totText()}</p>${errLine()}${wb('go', 'save:1', S.plan.fromHabit && same() ? 'ใช้แผนนี้' : 'บันทึกแผน', !okPlan())}` };
 };
@@ -52,7 +52,7 @@ async function savePlan() {
 act.dime = (text, inboxId) => { F = { kind: 'dime', text: inboxId ? text : '', inboxId, err: '' }; ui.sheet = 'dime'; };
 act.paste = () => { const bad = () => { F.err = 'วางไม่ได้ แตะค้างในช่องแล้วเลือกวาง'; draw(); }, f = F, c = navigator.clipboard; c && c.readText ? c.readText().then((t) => { if (F !== f) return; if (!t.trim()) return bad(); f.text = t; f.err = ''; draw(); }, bad) : bad(); };
 typed.dime = () => draw();
-SH.dime = () => { const has = !!F.text.trim(); return { title: 'เพิ่มจาก Dime', rec: true,
+SH.dime = () => { const has = !!F.text.trim(); return { title: 'เพิ่มจาก Dime', rec: true, tall: true,
   body: `<ol class="how"><li>แคปหน้าจอ Activity ใน Dime</li><li>เปิดรูป แตะค้างที่ตัวหนังสือ แล้วคัดลอกทั้งหมด</li><li>กลับมาที่นี่แล้วกดวาง</li></ol><textarea class="in" data-f="text" aria-label="ข้อความจาก Dime" placeholder="ข้อความจาก Dime">${esc(F.text)}</textarea><p class="nt in0">${F.inboxId ? 'ถ้ารายการไหนไม่มีวันที่ พิมพ์เพิ่มได้ เช่น 22 Dec 2026' : 'วางได้หลายรายการพร้อมกัน รายการซ้ำจะข้ามให้เอง'}</p>`,
   foot: `${errLine()}<div class="bs">${has ? `<button class="bt" data-a="paste:1" data-key="paste">วางใหม่</button>${wb('bt a', 'save:1', 'เพิ่มรายการ')}` : '<button class="bt a" data-a="paste:1" data-key="paste">วาง</button>'}</div>` }; };
 async function saveDime() {
@@ -65,8 +65,8 @@ async function saveDime() {
 
 /* ---------- before there is any data ---------- */
 /** The same shape as the page that will come, so nothing jumps when it does. */
-V.wait = () => `<div class="hd"><span></span><h1>พอร์ต</h1><span></span></div>${offline ? `<section class="card"><div id="hero" class="em0"><strong class="k">โหลดข้อมูลไม่สำเร็จ</strong><p>${esc(offline)}</p></div><button class="go" data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังโหลด' : 'ลองใหม่'}</button></section>` : `<section class="card" aria-busy="true" aria-label="กำลังโหลด"><div id="hero"><p><span class="sk s"></span></p><strong><span class="sk"></span></strong><p><span class="sk s"></span></p></div><div id="ch"><span class="sk w"></span></div><div class="rg"><p><span class="sk s"></span><b>&nbsp;</b></p><span class="sk g"></span></div></section><div class="t"><span class="sk s"></span></div><div class="box cal"><div class="g">${['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.'].map((q) => `<span>${q}</span>`).join('')}${'<div class="c z"></div>'.repeat(20)}</div></div>`}`;
-V.setup = () => `<div class="hd"><span></span><h1>DooTang</h1><span></span></div><section class="card su"><h2>เชื่อมต่อกับ Google ของคุณ</h2><p>ทำครั้งเดียว ข้อมูลทั้งหมดเก็บอยู่ใน Google ของคุณ</p><label class="fl2"><span>URL</span><input class="in" data-f="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="https://script.google.com/…/exec" value="${esc(F.url)}"></label><label class="fl2"><span>TOKEN</span><input class="in" data-f="token" type="password" autocomplete="off" value="${esc(F.token)}"></label>${errLine()}<button class="go" id="go" data-a="connect:1" ${busy ? 'disabled' : ''}>${busy ? 'กำลังเชื่อมต่อ' : 'เชื่อมต่อ'}</button></section>`;
+V.wait = () => `${offline ? `<section class="card"><div class="hero em0"><strong class="k">โหลดข้อมูลไม่สำเร็จ</strong><p>${esc(offline)}</p></div><button class="go" data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังโหลด' : 'ลองใหม่'}</button></section>` : `<section class="card" aria-busy="true" aria-label="กำลังโหลด"><div class="hero"><p><span class="sk s"></span></p><strong><span class="sk"></span></strong><p><span class="sk s"></span></p></div><div id="ch"><span class="sk w"></span></div><div class="rg"><p><span class="sk s"></span><b>&nbsp;</b></p><span class="sk g"></span></div></section><div class="t"><span class="sk s"></span></div><div class="box cal"><div class="g">${['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.'].map((q) => `<span>${q}</span>`).join('')}${'<div class="c z"></div>'.repeat(20)}</div></div>`}`;
+V.setup = () => `<section class="card su"><h2>เชื่อมต่อกับ Google ของคุณ</h2><p>ทำครั้งเดียว ข้อมูลทั้งหมดเก็บอยู่ใน Google ของคุณ</p><label class="fl2"><span>URL</span><input class="in" data-f="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="https://script.google.com/…/exec" value="${esc(F.url)}"></label><label class="fl2"><span>TOKEN</span><input class="in" data-f="token" type="password" autocomplete="off" value="${esc(F.token)}"></label>${errLine()}<button class="go" id="go" data-a="connect:1" ${busy ? 'disabled' : ''}>${busy ? 'กำลังเชื่อมต่อ' : 'เชื่อมต่อ'}</button></section>`;
 act.connect = async () => {
   const f = F, url = f.url.trim(), token = f.token.trim(); if (busy) return;
   if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) { f.err = 'URL ต้องขึ้นต้นด้วย https://script.google.com และลงท้ายด้วย /exec'; return; }

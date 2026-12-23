@@ -63,7 +63,7 @@ V.jobs = () => {
   const alone = (l) => l.filter((j) => !findP(j.proj)), O = owed(), G = alone(soon('doing')), T = alone(soon('todo')), none = O.filter((j) => !j.amount).length, who = clients(), pick = picked(), o = mine(alone(O)), g = mine(G), t = mine(T), P = projs().filter((p) => !pick || p.client === pick);
   const n = alone(O).length + new Set(O.filter((j) => findP(j.proj)).map((j) => j.proj)).size, sub = [O.length ? `จาก ${n} งาน` : 'ไม่มียอดค้างรับ', O.length && O[0].age > 0 ? `นานสุด ${O[0].age} วัน` : '', none ? `ยังไม่ใส่ราคา ${none} งาน` : ''].filter(Boolean).join(' · ');
   const L = paid(), inM = L.filter((j) => paidOn(j).startsWith(monthNow())), inY = L.filter((j) => paidOn(j).startsWith(S.today.slice(0, 4)));
-  return `${hd()}<section class="card"><div id="hero" class="${S.jobs.length || P.length ? '' : 'em0'}">${S.jobs.length || P.length ? `<p>เงินค้างรับ</p><strong class="k" data-n="${total(O)}">${cur(total(O))}</strong><p>${sub}</p>${inY.length ? `<div class="duo"><div><span>รับแล้วเดือนนี้</span><b>${cur(total(inM))}</b></div><div><span>รับแล้วปีนี้</span><b>${cur(total(inY))}</b></div></div>` : ''}` : '<strong class="k">ยังไม่มีงาน</strong><p>เพิ่มงานแรก แล้วแอปจะคอยดูให้ว่างานไหนยังไม่ได้เงิน</p>'}</div><button class="go" data-a="newjob:1">เพิ่มงาน</button></section>
+  return `${hd()}<section class="card"><div class="hero ${S.jobs.length || P.length ? '' : 'em0'}">${S.jobs.length || P.length ? `<p>เงินค้างรับ</p><strong class="k" data-n="${total(O)}">${cur(total(O))}</strong><p>${sub}</p>${inY.length ? `<div class="duo"><div><span>รับแล้วเดือนนี้</span><b>${cur(total(inM))}</b></div><div><span>รับแล้วปีนี้</span><b>${cur(total(inY))}</b></div></div>` : ''}` : '<strong class="k">ยังไม่มีงาน</strong><p>เพิ่มงานแรก แล้วแอปจะคอยดูให้ว่างานไหนยังไม่ได้เงิน</p>'}</div><button class="go" data-a="newjob:1">เพิ่มงาน</button></section>
   ${askList()}
   ${who.length > 1 ? `<div class="cs wh" data-k="who">${chip(!pick, 'who:', 'ทั้งหมด')}${who.map((c) => chip(c === pick, 'who:' + c, esc(c))).join('')}</div>` : ''}
   ${P.length ? sec('projs', 'งานยาว') + `<div class="ls">${P.map(projRow).join('')}</div>` : ''}
@@ -89,11 +89,11 @@ SH.proj = () => {
 /** Days are tapped on a month, as many as there were. Days that have a round already are marked. */
 SH.lap = () => {
   const p = findP(F.proj); if (!p) return null; const has = new Set(lapsOf(p).map((j) => j.date)), n = F.dates.length, m = F.m;
-  return { title: `เพิ่ม${p.unit}`, rec: 'calm', left: `<button class="lk" data-a="proj:${esc(p.id)}">กลับ</button>`,
+  return { title: `เพิ่ม${p.unit}`, rec: 'calm', top: amount(p.unit === 'คิว' ? 'ค่าตัวต่อคิว' : `ยอดต่อ${p.unit}`), left: `<button class="lk" data-a="proj:${esc(p.id)}">กลับ</button>`,
     body: `<div class="mn mo"><button data-a="lapm:-1" aria-label="เดือนก่อนหน้า">${IC.left}</button><b data-v="${m}">${monthName(m)}</b><button data-a="lapm:1" aria-label="เดือนถัดไป">${IC.right}</button></div>
     <div class="box g7">${['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.', 'อา.'].map((q) => `<span>${q}</span>`).join('')}${weeks(m).flat().map((d) => (!d ? '<i></i>' : `<button class="${F.dates.includes(d) ? 'on' : ''} ${has.has(d) ? 'has' : ''} ${d === S.today ? 'td' : ''}" aria-pressed="${F.dates.includes(d)}" ${has.has(d) ? 'disabled' : ''} aria-label="${full(d)}${has.has(d) ? ' มีแล้ว' : ''}" data-a="lapday:${d}">${+d.slice(8)}</button>`)).join('')}</div>
     <p class="nt tip">แตะได้หลายวัน วันที่ยังไม่ถึงจะเป็นการจองไว้</p>`,
-    foot: `${amount(p.unit === 'คิว' ? 'ค่าตัวต่อคิว' : `ยอดต่อ${p.unit}`)}${saveBar(n ? `เพิ่ม ${n} ${p.unit}${+F.amt ? ' รวม ' + baht(F.amt * n) : ''}` : 'เลือกวันก่อน')}` };
+    foot: `${keys()}${saveBar(n ? `เพิ่ม ${n} ${p.unit}${+F.amt ? ' รวม ' + baht(F.amt * n) : ''}` : 'เลือกวันก่อน')}` };
 };
 const owedLaps = () => lapSum(findP(F.proj)).un.slice().reverse(), picks = () => owedLaps().filter((j) => !F.off[j.id]);
 SH.pay = () => {
@@ -104,11 +104,11 @@ SH.pay = () => {
     <div class="f two"><span>ได้เงินวันที่ ${wdm(F.paidAt)}</span>${other('paidAt', S.today)}</div>${strip('paidAt', add(S.today, -30), S.today)}`,
     foot: saveBar(on.length ? `รับเงินแล้ว ${baht(sum)}` : `เลือก${p.unit}ที่ได้เงิน`) };
 };
-SH.recproj = () => ({ title: F.id ? 'แก้ไขงานยาว' : 'เพิ่มงาน', as: 'recwork', rec: 'calm', left: delLink(),
-  body: `${F.id ? '' : sortOf('proj')}${nameField('โปรเจกต์อะไร')}${kinds()}${clientField()}
+SH.recproj = () => ({ title: F.id ? 'แก้ไขงานยาว' : 'เพิ่มงาน', as: 'recwork', rec: 'calm', tall: true, left: delLink(), seg: F.id ? '' : sortOf('proj'), top: amount(F.unit === 'คิว' ? 'ค่าตัวต่อคิว' : `ยอดต่อ${F.unit}`),
+  body: `${nameField('โปรเจกต์อะไร')}${kinds()}${clientField()}
   <span class="f">คิดเงินเป็น</span><div class="sg st3">${[['คิว', 'รายคิว'], ['เดือน', 'รายเดือน'], ['งวด', 'เป็นงวด']].map(([k, n]) => `<button class="${F.unit === k ? 'on' : ''}" aria-pressed="${F.unit === k}" data-a="unit:${k}">${n}</button>`).join('')}</div>${taxSwitch()}
   ${F.id ? `<button class="box sw tx3" role="switch" aria-checked="${!!F.done}" data-a="ended:1"><span>จบโปรเจกต์แล้ว<small>ซ่อนปุ่มเพิ่ม${F.unit} ประวัติยังอยู่ครบ</small></span><i></i></button>` : '<p class="nt tip">เปิดงานไว้ครั้งเดียว แล้วกดเพิ่มทีละรอบ เหมาะกับงานที่ทำหลายเดือน</p>'}`,
-  foot: `${amount(F.unit === 'คิว' ? 'ค่าตัวต่อคิว' : `ยอดต่อ${F.unit}`)}${saveBar(F.id ? 'บันทึก' : 'เปิดโปรเจกต์')}` });
+  foot: `${keys()}${saveBar(F.id ? 'บันทึก' : 'เปิดโปรเจกต์')}` });
 
 SH.job = () => {
   const j = findJ(ui.id); if (!j) return null;
@@ -175,7 +175,7 @@ V.cash = () => {
   const row = (x) => { const n = nameOf(x), t = ['slip', 'bank', 'mail'].includes(x.source) || x.seen ? x.at.slice(11, 16) : ''; return `<button class="r" data-a="money:${esc(x.id)}">${emC(x.category)}<span><b class="one">${esc(n)}</b><small>${[n === catN(x.category) ? '' : esc(catN(x.category)), t].filter(Boolean).join(' · ')}</small></span><b class="${x.direction === 'in' ? 'up' : ''}">${x.direction === 'in' ? '+' : '−'}${cur(x.amount)}</b></button>`; };
   // Without income "left" would only repeat what was spent.
   const none = c.i <= 0 && c.inv >= 0, [name, n] = none ? ['ใช้ไป', c.o] : c.left < 0 ? ['ใช้เกินรายรับ', -c.left] : ['เหลือ', c.left], shownCats = rounded(c.cats.map(([, v]) => v)), pc = (v) => { const p = v / c.o * 100; return p < 1 ? 'ไม่ถึง 1%' : nf(p) + '%'; };
-  return `${hd()}<section class="card"><div id="hero" class="${any ? '' : 'em0'}">${any ? `<div class="mn"><button data-a="mm:-1" ${m <= first ? 'disabled' : ''} aria-label="เดือนก่อนหน้า">${IC.left}</button><p data-v="${m}">${monthName(m)} ${name}</p><button data-a="mm:1" ${m >= monthNow() ? 'disabled' : ''} aria-label="เดือนถัดไป">${IC.right}</button></div><strong class="k ${!none && c.left < 0 ? 'dn' : ''}" ${wait ? '' : `data-n="${Math.round(n)}"`}>${wait ? '<span class="sk"></span>' : cur(n)}</strong><p>${wait ? '&nbsp;' : none ? (c.inv > 0 ? `ลงทุน ${whole(c.inv)}` : m === monthNow() ? 'เดือนนี้ยังไม่มีรายรับ' : 'ไม่มีรายรับ') : `${c.left < 0 ? '' : 'จาก'}รายรับ ${whole(c.i)}`}</p>` : '<strong class="k">ยังไม่มีรายการ</strong><p>แอปเก็บให้เองจากอีเมลธนาคารและสลิป หรือจะเพิ่มเองก็ได้</p>'}</div>${wait ? '' : split(c)}<button class="go" data-a="newmoney:1">เพิ่มรายการ</button></section>
+  return `${hd()}<section class="card"><div class="hero ${any ? '' : 'em0'}">${any ? `<div class="mn"><button data-a="mm:-1" ${m <= first ? 'disabled' : ''} aria-label="เดือนก่อนหน้า">${IC.left}</button><p data-v="${m}">${monthName(m)} ${name}</p><button data-a="mm:1" ${m >= monthNow() ? 'disabled' : ''} aria-label="เดือนถัดไป">${IC.right}</button></div><strong class="k ${!none && c.left < 0 ? 'dn' : ''}" ${wait ? '' : `data-n="${Math.round(n)}" data-v="${m}"`}>${wait ? '<span class="sk"></span>' : cur(n)}</strong><p>${wait ? '&nbsp;' : none ? (c.inv > 0 ? `ลงทุน ${whole(c.inv)}` : m === monthNow() ? 'เดือนนี้ยังไม่มีรายรับ' : 'ไม่มีรายรับ') : `${c.left < 0 ? '' : 'จาก'}รายรับ ${whole(c.i)}`}</p>` : '<strong class="k">ยังไม่มีรายการ</strong><p>แอปเก็บให้เองจากอีเมลธนาคารและสลิป หรือจะเพิ่มเองก็ได้</p>'}</div>${wait ? '' : split(c)}<button class="go" data-a="newmoney:1">เพิ่มรายการ</button></section>
   ${bigAsk()}${U.length ? sec('unread', 'รอตรวจสอบ', `<span>${U.length} รายการ</span>`) + `<div class="ls">${(ui.allUnread ? U : U.slice(0, 3)).map((x) => `<div class="r ub" data-key="u-${esc(x.id)}"><button data-a="open:${esc(x.id)}"><span class="cut">${esc(x.text)}</span><small>${when(x.at)} ${x.source === 'dime' ? 'แตะเพื่อแก้' : 'แตะเพื่อบันทึก'}</small></button>${wb('lk', 'drop:' + x.id, 'ลบ')}</div>`).join('')}${more > 0 && !ui.allUnread ? `<button class="more" data-a="allunread:1">อีก ${more} รายการ${IC.down}</button>` : ''}</div>` : ''}
   ${A.length ? sec('aside', 'อาจเป็นโฆษณา', `<span>${A.length} รายการ</span>`) + `<div><p class="dy">ถ้าเป็นรายการจริง แตะเพื่อบันทึก ที่เหลือลบเองใน 30 วัน</p><div class="ls">${A.map((x) => `<div class="r ub" data-key="a-${esc(x.id)}"><button data-a="open:${esc(x.id)}"><span class="cut">${esc(x.text)}</span><small>${when(x.at)}</small></button></div>`).join('')}</div></div>` : ''}
   ${c.cats.length ? sec('cats', 'แยกตามหมวด') + `<div class="ls kt">${c.cats.map(([n, v], i) => `<button class="r" data-a="catlist:${esc(n)}">${emC(n)}<span><b>${esc(n)}</b><span class="bar"><i style="transform:translateX(${((Math.max(.02, v / c.o) - 1) * 100).toFixed(1)}%);background:${(EM[n] || EM['อื่นๆ'])[2] || '#8f9ab0'}"></i></span></span><span><b>${whole(shownCats[i])}</b><small>${pc(v)}</small></span></button>`).join('')}</div>` : ''}
@@ -186,7 +186,9 @@ V.cash = () => {
 const chip = (on, a, t) => `<button class="${on ? 'on' : ''}" aria-pressed="${!!on}" data-a="${esc(a)}"><span class="tx">${t}</span></button>`;
 const cs = (k, L) => `<div class="cs" data-k="${k}">${L.join('')}</div>`;
 /** The amount as it is being typed, so "12." and "12.5" stay readable. */
-const amount = (label) => `<button class="am" data-a="pad:1" aria-expanded="${!!F.pad}"><span>${label}</span><strong class="${F.amt ? '' : 'no'}">${showAmt(F)}</strong></button>${F.pad ? pad() : ''}`;
+/** `hints`: what was charged before, one tap instead of typing it. They stand where the label is, while the keypad is open. */
+const amount = (label, hints = []) => `${F.pad && hints.length ? `<div class="hn" data-key="hn"><span>ครั้งก่อน</span>${hints.map((n) => `<button data-a="amt:${n}">${baht(n)}</button>`).join('')}</div>` : ''}<button class="am" data-a="pad:1" aria-expanded="${!!F.pad}" aria-label="${label}">${F.pad && hints.length ? '' : `<span>${label}</span>`}<strong class="${F.amt ? '' : 'no'}">${showAmt(F)}</strong></button>`;
+const keys = () => (F.pad ? pad() : '');
 const showAmt = (o) => { if (!o.amt) return '<span class="m"><i>฿</i>0</span>'; if (o.first) return exact(+o.amt); const [a, b] = o.amt.split('.'); return `<span class="m"><i>฿</i>${nf(+a)}${b === undefined ? '' : '.' + b}</span>`; };
 const pad = () => `<div class="kp">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'ลบ'].map((k) => `<button data-a="key:${k}" ${k === 'ลบ' ? 'aria-label="ลบตัวเลข"' : k === '.' ? 'aria-label="จุดทศนิยม"' : ''}>${k === 'ลบ' ? '⌫' : k}</button>`).join('')}</div>`;
 /** Days to tap, plus a calendar for any other day. `key` is the form value being set. */
@@ -213,10 +215,14 @@ const delLink = () => (F.id ? wb('lk rd', 'del:1', 'ลบ') : '');
 const nameField = (label) => `<textarea class="in one nm" id="nm" rows="1" name="search-title" data-f="name" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="${label}" placeholder="${esc(autoName() || label)}">${esc(F.name)}</textarea>`;
 /** The kinds the owner typed before stand beside the ready ones, newest first. */
 const ownKinds = () => [...new Set([...S.jobs, ...(S.projects || [])].sort((a, b) => ((a.date || a.at) < (b.date || b.at) ? 1 : -1)).map((j) => j.kind).filter((k) => k && !TY.some(([t]) => t === k)))].slice(0, 8);
+/** All kinds in the order they are used, so that the usual one is always among the first; the rest is behind the last button. */
+const allKinds = () => { const n = {}; S.jobs.forEach((j) => { const k = kindOf(j); if (k) n[k] = (n[k] || 0) + 1; }); return [...TY.map(([t, e]) => [t, e]), ...ownKinds().map((k) => [k, OTHER[1]])].map((x, i) => [...x, i]).sort((a, b) => (n[b[0]] || 0) - (n[a[0]] || 0) || a[2] - b[2]); };
 function kinds() {
-  const own = ownKinds(); if (F.type && !F.kinding && !own.includes(F.type) && !TY.some(([t]) => t === F.type)) own.unshift(F.type);
+  const all = allKinds(); let L = all.slice(0, 9); const more = all.slice(9);
+  // The chosen one is always in sight.
+  if (F.type && !F.kinding && !L.some(([t]) => t === F.type)) L = [...L.slice(0, 8), all.find(([t]) => t === F.type) || [F.type, OTHER[1]]];
   const cell = (on, a, e, t) => `<button class="${on ? 'on' : ''}" aria-pressed="${!!on}" data-a="${esc(a)}"><span>${e}</span><b>${esc(t)}</b></button>`;
-  return `<div class="ct t4" role="group" aria-label="ประเภทงาน">${[...TY, ...own.map((k) => [k, OTHER[1]])].map(([t, e]) => cell(!F.kinding && t === F.type, 'type:' + t, e, KSHORT[t] || t)).join('')}${cell(F.kinding, 'kinding:1', '➕', 'อื่นๆ')}</div>${F.kinding ? `<textarea class="in one kd" id="kd" rows="1" data-f="type" enterkeyhint="done" autocomplete="off" maxlength="40" aria-label="ประเภทงาน" placeholder="ประเภทงาน เช่น Gaffer">${esc(F.type)}</textarea>` : ''}`;
+  return `<div class="ct t4" role="group" aria-label="ประเภทงาน">${L.map(([t, e]) => cell(!F.kinding && t === F.type, 'type:' + t, e, KSHORT[t] || t)).join('')}${cell(F.kinding, 'kinding:1', '➕', 'อื่นๆ')}</div>${F.kinding ? `${more.length ? cs('more', more.map(([t, e]) => chip(false, 'type:' + t, `${e} ${esc(t)}`))) : ''}<textarea class="in one kd" id="kd" rows="1" data-f="type" enterkeyhint="done" autocomplete="off" maxlength="40" aria-label="ประเภทงาน" placeholder="ประเภทงาน เช่น Gaffer">${esc(F.type)}</textarea>` : ''}`;
 }
 function clientField() {
   const C = clients(); if (F.client && !F.typing && !C.includes(F.client)) C.unshift(F.client); const type = F.typing || !C.length;
@@ -227,31 +233,35 @@ const sortOf = (k) => `<div class="sg so">${[['job', 'งานทั่วไ�
 const srcBtn = () => (F.text ? `<button class="src ${F.open ? 'open' : ''}" aria-expanded="${!!F.open}" data-a="srcopen:1"><span>${esc(F.text)}</span></button>` : '');
 
 SH.recjob = () => {
-  const p = findP(F.old?.proj), hints = [...new Set(S.jobs.filter((j) => j.amount && j.id !== F.id && ((F.client && j.client === F.client) || (F.type && kindOf(j) === F.type))).map((j) => j.amount))].slice(0, 3), prices = F.offers?.length ? F.offers : hints;
+  const p = findP(F.old?.proj), hints = [...new Set(S.jobs.filter((j) => j.amount && j.id !== F.id && ((F.client && j.client === F.client) || (F.type && kindOf(j) === F.type))).map((j) => j.amount))].slice(0, 3), seg = F.id || F.inboxId ? '' : sortOf('job');
   const isPaid = F.st === 'paid', key = isPaid ? F.day : 'date', T = S.today;
-  return { title: p ? p.title : F.id ? 'แก้ไขงาน' : 'เพิ่มงาน', as: 'recwork', rec: 'calm', left: delLink(),
-    body: `${srcBtn()}${p ? '' : `${F.id || F.inboxId ? '' : sortOf('job')}${nameField('งานอะไร')}${kinds()}${clientField()}`}
+  return { title: p ? p.title : F.id ? 'แก้ไขงาน' : 'เพิ่มงาน', as: 'recwork', rec: 'calm', tall: true, left: delLink(), seg, top: amount('ค่างาน', F.offers?.length ? [] : hints),
+    body: `${srcBtn()}${p ? '' : `${nameField('งานอะไร')}${kinds()}${clientField()}`}
   <div class="f two">${isPaid ? `<span class="ds"><button class="${key === 'date' ? 'on' : ''}" aria-pressed="${key === 'date'}" data-a="which:date">วันงาน ${dm(F.date)}</button><button class="${key === 'paidAt' ? 'on' : ''}" aria-pressed="${key === 'paidAt'}" data-a="which:paidAt">รับเงิน ${dm(F.paidAt)}</button></span>` : `<span>วันงาน ${wdm(F.date)}</span>`}${other(key, key === 'paidAt' ? T : '')}</div>${key === 'paidAt' ? strip('paidAt', add(T, -30), T) : strip('date', add(T, -31), add(T, 45))}
   <div class="sg st3">${[['todo', 'ยังไม่เริ่ม'], ['doing', 'กำลังทำ'], ['owed', 'รอรับเงิน'], ['paid', 'รับแล้ว']].map(([k, n]) => `<button class="${F.st === k ? 'on' : ''}" aria-pressed="${F.st === k}" data-a="st:${k}">${n}</button>`).join('')}</div>${taxSwitch()}`,
-    foot: `${prices.length && (F.pad || F.offers?.length) ? cs('hint', prices.map((n) => `<button data-a="amt:${n}">${baht(n)}</button>`)) : ''}${amount('ค่างาน')}${saveBar(+F.amt ? 'บันทึกงาน' : 'บันทึก ใส่ราคาทีหลัง')}` };
+    foot: `${F.offers?.length ? cs('hint', F.offers.map((n) => `<button data-a="amt:${n}">${baht(n)}</button>`)) : ''}${keys()}${saveBar(+F.amt ? 'บันทึกงาน' : 'บันทึก ใส่ราคาทีหลัง')}` };
 };
 SH.recmoney = () => {
   const seen = {}, R = F.id || F.dir === 'in' ? [] : S.money.filter((x) => x.direction === 'out' && !S.noSpend.includes(x.category) && (x.who || x.note) && !seen[nameOf(x)] && (seen[nameOf(x)] = 1)).slice(0, 6);
   const L = CATS[F.dir].includes(F.cat) || !F.cat ? CATS[F.dir] : [F.cat, ...CATS[F.dir]], T = S.today;
-  return { title: F.id ? 'แก้ไขรายการ' : 'เพิ่มรายการ', rec: 'calm', left: delLink(),
-    body: `${srcBtn()}${F.offers?.length ? `<div class="of"><span>ยอดในข้อความ</span>${cs('offer', F.offers.map((n) => chip(+F.amt === n, 'amt:' + n, exact(n))))}</div>` : ''}<div class="sg">${[['out', 'รายจ่าย'], ['in', 'รายรับ']].map(([k, n]) => `<button class="${F.dir === k ? 'on' : ''}" aria-pressed="${F.dir === k}" data-a="dir:${k}">${n}</button>`).join('')}</div>
-  <textarea class="in one" id="nm" rows="1" name="search-item" data-f="name" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="ร้านหรือรายการ" placeholder="ร้านหรือรายการ (ไม่ใส่ก็ได้)">${esc(F.name)}</textarea>
+  return { title: F.id ? 'แก้ไขรายการ' : 'เพิ่มรายการ', rec: 'calm', tall: true, left: delLink(), seg: `<div class="sg">${[['out', 'รายจ่าย'], ['in', 'รายรับ']].map(([k, n]) => `<button class="${F.dir === k ? 'on' : ''}" aria-pressed="${F.dir === k}" data-a="dir:${k}">${n}</button>`).join('')}</div>`, top: amount('จำนวนเงิน'),
+    body: `${srcBtn()}${F.offers?.length ? `<div class="of"><span>ยอดในข้อความ</span>${cs('offer', F.offers.map((n) => chip(+F.amt === n, 'amt:' + n, exact(n))))}</div>` : ''}<textarea class="in one" id="nm" rows="1" name="search-item" data-f="name" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="ร้านหรือรายการ" placeholder="ร้านหรือรายการ (ไม่ใส่ก็ได้)">${esc(F.name)}</textarea>
   ${R.length && !F.text ? cs('rec', R.map((x) => `<button data-a="like:${esc(x.id)}"><span class="tx">${esc(nameOf(x))}</span> ${baht(x.amount)}</button>`)) : ''}
   <div class="ct" role="group" aria-label="หมวด">${L.map((n) => `<button class="${F.cat === n ? 'on' : ''}" aria-pressed="${F.cat === n}" data-a="cat:${esc(n)}"><span>${(EM[n] || EM['อื่นๆ'])[0]}</span>${esc(SHORT[n] || n)}</button>`).join('')}</div>
   <div class="f two"><span>วันที่ ${wdm(F.date)}</span>${other('date', T)}</div>${strip('date', add(T, -30), T)}`,
-    foot: `${amount('จำนวนเงิน')}${saveBar('บันทึก')}` };
+    foot: `${keys()}${saveBar('บันทึก')}` };
 };
 
 const today = () => bkk().slice(0, 10);
 const blankJob = (v) => ({ kind: 'job', nid: newId(), name: '', client: '', type: '', date: today(), paidAt: today(), day: 'date', st: 'owed', stOwn: false, tax: false, amt: '', first: true, note: '', err: '', dated() { if (this.day === 'date' && !this.stOwn) this.st = this.date > S.today ? 'todo' : 'owed'; }, ...v });
 const fromJob = (j) => blankJob({ name: j.title, client: j.client, type: kindOf(j), tax: !!j.tax, amt: j.amount ? String(j.amount) : '' });
 const blankMoney = (v) => ({ kind: 'money', nid: newId(), dir: 'out', cat: '', name: '', date: today(), amt: '', first: true, pad: true, err: '', ...v });
-typed.job = typed.proj = () => draw();
+/** What kind of work it is follows from its name, or from the last job for the same client, until the owner picks one. */
+function guessKind() {
+  if (F.id || F.typeOwn || F.kinding) return; const last = F.client && [...S.jobs].filter((j) => j.client === F.client && kindOf(j)).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+  F.type = typeIn(F.name) || (last ? kindOf(last) : '');
+}
+typed.job = typed.proj = (k) => { if (k === 'type') F.typeOwn = true; if (k === 'name' || k === 'client') guessKind(); draw(); };
 
 const blankProj = (v) => ({ kind: 'proj', nid: newId(), name: '', client: '', type: '', unit: 'คิว', tax: false, amt: '', first: true, pad: false, err: '', ...v });
 async function saveProj() {
@@ -299,7 +309,7 @@ Object.assign(act, {
     const f = F, key = 'got:' + v, j = f.kind === 'close' ? findJ(f.id) : { amount: +f.amt }, got = v === 'full' ? { income: j.amount } : v === 'tax' ? { income: Math.round(j.amount * 97) / 100 } : { moneyId: v };
     const r = await (f.kind === 'close' ? submit('jobSave', { id: f.id, paid: true, done: true, ...got }, 45e3, key) : saveJob(got, key));
     if (!r) return; ui.tab = 'jobs'; say(r.message, r.undo, 'got'); draw();
-  }, begin: (id) => { tap('begin:' + id, 'jobSave', { id, done: 'doing' }); }, form: (k) => { if (F.kind === k) return; const { name, client, type, kinding, typing, tax, taxOwn, amt } = F, keep = { name, client, type, kinding, typing, tax, taxOwn, amt }; F = k === 'proj' ? blankProj(keep) : blankJob(keep); ui.sheet = k === 'proj' ? 'recproj' : 'recjob'; },
+  }, begin: (id) => { tap('begin:' + id, 'jobSave', { id, done: 'doing' }); }, form: (k) => { if (F.kind === k) return; const { name, client, type, typeOwn, kinding, typing, tax, taxOwn, amt } = F, keep = { name, client, type, typeOwn, kinding, typing, tax, taxOwn, amt }; F = k === 'proj' ? blankProj(keep) : blankJob(keep); ui.sheet = k === 'proj' ? 'recproj' : 'recjob'; },
   proj: (id) => { if (ui.pid !== id) ui.allLaps = false; ui.pid = id; ui.sheet = 'proj'; }, alllaps: () => { ui.allLaps = true; }, unit: (v) => { F.unit = v; }, ended: () => { F.done = !F.done; },
   editproj: (id) => { const p = findP(id); F = blankProj({ id, name: p.title, client: p.client, type: p.kind, unit: p.unit, amt: p.rate ? String(p.rate) : '', tax: !!p.tax, done: !!p.done }); ui.sheet = 'recproj'; },
   lap: (id) => { const p = findP(id), L = lapsOf(p), T = today(); F = { kind: 'lap', proj: id, m: T.slice(0, 7), dates: L.some((j) => j.date === T) ? [] : [T], amt: String(L[0]?.amount || p.rate || ''), first: true, pad: false, err: '' }; ui.sheet = 'lap'; },
@@ -324,7 +334,7 @@ Object.assign(act, {
   },
   client: (v) => { setClient(!F.typing && F.client === v ? '' : v); F.typing = false;
     // A client who keeps tax back does so every time.
-    if (!F.id && !F.taxOwn) F.tax = !!S.jobs.filter((j) => j.client === F.client && F.client).sort((a, b) => (a.date < b.date ? 1 : -1))[0]?.tax; }, typing: () => { if (!F.typing) { F.typing = true; F.client = ''; } ui.focus = '#cl'; }, type: (v) => { F.type = !F.kinding && F.type === v ? '' : v; F.kinding = false; }, kinding: () => { if (F.kinding && !F.type.trim()) { F.kinding = false; return; } if (!F.kinding) F.type = ''; F.kinding = true; ui.focus = '#kd'; },
+    if (!F.id && !F.taxOwn) F.tax = !!S.jobs.filter((j) => j.client === F.client && F.client).sort((a, b) => (a.date < b.date ? 1 : -1))[0]?.tax; guessKind(); }, typing: () => { if (!F.typing) { F.typing = true; F.client = ''; } ui.focus = '#cl'; }, type: (v) => { F.typeOwn = true; F.type = !F.kinding && F.type === v ? '' : v; F.kinding = false; }, kinding: () => { if (F.kinding && !F.type.trim()) { F.kinding = false; return; } if (!F.kinding) F.type = ''; F.kinding = true; ui.focus = '#kd'; },
   pickday: (v) => { const [k, d] = v.split(':'); F[k] = d; F.dated?.(); }, which: (v) => { F.day = v; }, st: (v) => { F.st = v; F.stOwn = true; F.day = v === 'paid' ? 'paidAt' : 'date'; },
   dir: (v) => { if (F.dir === v) return; F.dir = v; F.cat = F.old && F.old.direction === v ? F.old.category : v === 'in' ? 'รายรับ' : ''; }, cat: (v) => { F.cat = v; },
   like: (id) => { const x = S.money.find((m) => m.id === id); Object.assign(F, { name: nameOf(x), cat: x.category, amt: String(x.amount), first: true }); }, amt: (v) => { F.amt = v; F.first = true; },

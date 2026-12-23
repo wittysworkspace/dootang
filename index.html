@@ -15,6 +15,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/anuphan-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/anuphan-thai.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (orientation: portrait)" href="splash/440x956.png">
 <link rel="apple-touch-startup-image" media="(device-width: 430px) and (device-height: 932px) and (orientation: portrait)" href="splash/430x932.png">
 <link rel="apple-touch-startup-image" media="(device-width: 428px) and (device-height: 926px) and (orientation: portrait)" href="splash/428x926.png">
@@ -26,15 +28,15 @@
 <link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (orientation: portrait)" href="splash/414x896.png">
 <style>
 html{background:#2862c4}html.op body{background:linear-gradient(#2862c4,#4a80d6) #4a80d6!important}
-#sp{position:fixed;inset:0;height:100lvh;z-index:20;display:grid;place-content:center;justify-items:center;background:linear-gradient(#2862c4,#4a80d6);color:#fff;font:600 22px/1.3 -apple-system,sans-serif;transition:opacity .34s ease-out}
+#sp{position:fixed;inset:0;height:100lvh;z-index:20;display:grid;place-content:center;justify-items:center;background:linear-gradient(#2862c4,#4a80d6);color:#fff;font:600 22px/1.3 -apple-system,sans-serif;transition:opacity .26s ease-out}
 #sp svg{width:128px;height:128px;overflow:visible;transition:transform .34s cubic-bezier(.32,.72,0,1)}
 #sp path{fill:none;stroke:#fff;stroke-width:15;stroke-linecap:round;stroke-linejoin:round}
 #sp .b{opacity:.2}
-#sp .l{stroke-dasharray:100 120;stroke-dashoffset:101;animation:sp-l .62s .06s cubic-bezier(.6,.05,.25,1) forwards,sp-dim 1.5s 1.5s ease-in-out infinite}
+#sp .l{stroke-dasharray:100 120;stroke-dashoffset:101;animation:sp-l .5s .04s cubic-bezier(.6,.05,.25,1) forwards,sp-dim 1.5s 1.5s ease-in-out infinite}
 #sp .c{stroke-dasharray:22 140;stroke-dashoffset:24;opacity:0;animation:sp-c 1.5s 1.5s cubic-bezier(.5,.1,.4,1) infinite}
 #sp circle{fill:#fff;transform-box:fill-box;transform-origin:center;transform:scale(0)}
-#sp .p{animation:sp-p .42s .56s cubic-bezier(.34,1.7,.6,1) forwards}
-#sp .q{fill:none;stroke:#fff;stroke-width:4;animation:sp-q .6s .6s ease-out forwards}
+#sp .p{animation:sp-p .36s .42s cubic-bezier(.34,1.7,.6,1) forwards}
+#sp .q{fill:none;stroke:#fff;stroke-width:4;animation:sp-q .5s .46s ease-out forwards}
 #sp b{display:block;overflow:hidden;margin-top:-14px;letter-spacing:-.01em}#sp b span{display:block;transform:translateY(110%);animation:sp-u .45s .24s cubic-bezier(.2,.8,.2,1) forwards}
 #sp small{height:20px;margin-top:10px;font:400 14px/20px -apple-system,sans-serif;opacity:0;animation:sp-f .4s 3.5s forwards}
 #sp.go{opacity:0;pointer-events:none}#sp.go svg{transform:scale(1.14)}
@@ -44,11 +46,11 @@ html{background:#2862c4}html.op body{background:linear-gradient(#2862c4,#4a80d6)
 </head>
 <body>
 <div id="sp" role="status" aria-label="กำลังเปิด DooTang"><svg viewBox="0 0 180 180" aria-hidden="true"><path class="b" d="M30 122l37-40 27 25 56-61"/><path class="l" pathLength="100" d="M30 122l37-40 27 25 56-61"/><path class="c" pathLength="100" d="M30 122l37-40 27 25 56-61"/><circle class="p" cx="150" cy="46" r="9"/><circle class="q" cx="150" cy="46" r="9"/></svg><b><span>DooTang</span></b><small>กำลังโหลดข้อมูล</small></div>
-<script>setTimeout(() => document.getElementById("sp")?.remove(), 20000); // whatever happens, it does not stay</script>
+<script>document.documentElement.style.setProperty('--sh', (navigator.standalone || matchMedia('(display-mode: standalone)').matches ? Math.max(screen.width, screen.height) : 0) + 'px'); setTimeout(() => document.getElementById("sp")?.remove(), 20000); // whatever happens, it does not stay</script>
 <link rel="stylesheet" href="styles.css">
 <div id="ptr" aria-hidden="true"><svg viewBox="0 0 180 180"><path class="b" d="M30 122l37-40 27 25 56-61"/><path class="l" pathLength="100" d="M30 122l37-40 27 25 56-61"/><circle cx="150" cy="46" r="13"/></svg></div>
+<header class="tb" id="bar"></header>
 <main id="app"></main>
-<div class="tb" id="bar"></div>
 <nav class="nv" id="nav" aria-label="เมนูหลัก" hidden></nav>
 <div id="sheet"></div>
 <script src="engine.js"></script>
