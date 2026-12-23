@@ -1,0 +1,169 @@
+'use strict';
+/* พอร์ต: today's result, the line, the calendar, the next purchase, and what is held. */
+let stamp = 0; // goes up with every answer, so older months know they may be out of date
+let D = [], BY = {}, LAST = null, H = [], FIRSTM = '', LASTM = '', BIG = 1, BIGM = 1;
+
+/** Works out everything the page needs after each answer from the server. */
+function derive() {
+  D = S.folio.days; BY = Object.fromEntries(D.map((d) => [d.d, d])); LAST = D[D.length - 1] || null; H = S.folio.holdings;
+  S.spark = S.spark || {}; S.rounds = S.rounds || []; S.skipped = S.skipped || []; S.moneyFrom = S.moneyFrom || ''; stamp++;
+  S.free = S.free || S.money.filter((m) => m.direction === 'in' && !m.jobId && m.category !== 'ย้ายเงินตัวเอง').map((m) => ({ id: m.id, at: m.at, amount: m.amount, who: m.who || m.note }));
+  if (LAST) {
+    const old = LASTM; FIRSTM = D[0].d.slice(0, 7); LASTM = LAST.d.slice(0, 7);
+    if (!ui.m || ui.m === old || ui.m > LASTM || ui.m < FIRSTM) ui.m = LASTM;
+    BIG = D.map((d) => Math.abs(d.pl)).sort((a, b) => a - b)[Math.floor(D.length * .92)] * .5;
+    const months = {}; D.forEach((d) => { const m = d.d.slice(0, 7); months[m] = (months[m] || 0) + d.pl; });
+    BIGM = Math.max(...Object.values(months).map(Math.abs)) * .5;
+  }
+}
+const hold = (s) => H.find((h) => h.symbol === s), nm = (s) => (hold(s) || S.symbols.find((x) => x.symbol === s) || { name: s }).name;
+const sumM = (p) => D.filter((d) => d.d.startsWith(p)).reduce((n, d) => n + d.pl, 0);
+/** "Today" only when it really is: the last day is today in Bangkok, or the US market is open for it right now. */
+const isNow = () => LAST.d === bkk().slice(0, 10) || (S.market.open && LAST.d === S.market.day && Date.now() - Date.parse(S.now) < 7 * 36e5);
+const within = (r) => { const from = r === 'YTD' ? LAST.d.slice(0, 4) + '-01-01' : r === 'ALL' ? '0' : add(LAST.d, -{ '1M': 31, '3M': 92 }[r]), out = D.filter((d) => d.d >= from); return out.length ? out : D; };
+
+/* ---------- the main card ---------- */
+/* The line is the result since the range began: it starts at zero on the day before and ends at the number under it. Money put in is no profit, so it does
+   not lift the line. That way the label, the colour and the slope always say the same thing. */
+let DRAWN = null; // what the line on screen was made of, for the finger
+const results = (R) => { let n = 0; return [0, ...R.map((d) => (n += d.pl))]; };
+const RANGES = [['1M', '1 ด.', ' 1 เดือน'], ['3M', '3 ด.', ' 3 เดือน'], ['YTD', 'ปีนี้', 'ปีนี้'], ['ALL', 'ทั้งหมด', 'ตั้งแต่เริ่ม']];
+const earned = (R) => R.reduce((n, d) => n + d.pl, 0); // the daily results leave out money that was put in
+const CHART = 100, wide0 = () => width() - 32;
+const hero = () => { const x = BY[ui.scrub] || LAST; return `<p class="pc ${tone(x.pl)}">${arr(x.pl)}${nf(x.pct, 2)}% ${x === LAST && isNow() ? 'วันนี้' : wdm(x.d)}${x.d === S.live ? ' ' + OPEN : ''}</p><strong class="${tone(x.pl)}">${cur(x.pl, 1)}</strong><p>มูลค่าพอร์ต ${cur(x.v)}</p>`; };
+/** The result of the whole range, or up to the day under the finger. */
+const reach = () => { const R = within(ui.r), at = ui.scrub, won = earned(at ? R.filter((d) => d.d <= at) : R); return `${won < 0 ? 'ขาดทุน' : 'กำไร'}${at ? 'ถึง ' + dm(at) : RANGES.find(([k]) => k === ui.r)[2]}<b class="${tone(won)}">${cur(won, 1)}</b>`; };
+const line = () => points(results(within(ui.r)), wide0() - GAP * 2, CHART, 21);
+function chart() {
+  const R = within(ui.r), V = results(R), P = line(), hi = V.indexOf(Math.max(...V)), lo = V.indexOf(Math.min(...V)); DRAWN = { P, days: [D[D.indexOf(R[0]) - 1], ...R] };
+  // The start is zero and needs no label; a low one near the left edge would sit on the text under the line.
+  return curve(P, wide0(), CHART, { c: earned(R) >= 0 ? 'up' : 'dn', label: `ผลของช่วงนี้ไม่นับเงินที่ใส่เพิ่ม สูงสุด ${signed(V[hi])} ต่ำสุด ${signed(V[lo])} ลากเพื่อดูแต่ละวัน`, tags: [hi && [hi, signed(V[hi])], lo && P[lo][0] > 60 && [lo, signed(V[lo]), true]].filter(Boolean) });
+}
+/** Follows the finger along the line. Only the marker and the figures above and below change. `null` when the finger has left. */
+function scrub(x) {
+  if (!LAST || !$('#ch svg')) return;
+  const { P, days: R } = DRAWN, on = x !== null, i = on ? Math.max(R[0] ? 0 : 1, Math.min(P.length - 1, Math.round((x - edge() - 16 - GAP) / (wide0() - GAP * 2) * (P.length - 1)))) : P.length - 1, d = on ? R[i].d : '';
+  if (d === ui.scrub) return;
+  ui.scrub = d; $('#ch').classList.toggle('on', on); const [a, b] = P[i];
+  $('#ch .pt').setAttribute('cx', a); $('#ch .pt').setAttribute('cy', b); $('#ch .ru').setAttribute('d', on ? `M${a} 14V${CHART}` : '');
+  $('#hero').innerHTML = hero(); $('.rg p').innerHTML = reach();
+}
+/** The old line bends into the new one. */
+let bend = 0, bent = null; // `bent`: the shape of this moment, so that a range chosen meanwhile starts from there
+function morphLine(from) {
+  const svg = $('#ch svg'), to = DRAWN.P, N = 90, at = (P, t) => { const k = t * (P.length - 1), i = Math.min(P.length - 2, Math.floor(k)), f = k - i; return P.length < 2 ? P[0] : [P[i][0] + (P[i + 1][0] - P[i][0]) * f, P[i][1] + (P[i + 1][1] - P[i][1]) * f]; };
+  if (!svg) return; if (still.matches) { fade(svg, .15); return; }
+  const A = Array.from({ length: N }, (_, i) => at(from, i / (N - 1))), B = Array.from({ length: N }, (_, i) => at(to, i / (N - 1))), t0 = performance.now(), me = ++bend, tags = svg.querySelectorAll('.tg'); tags.forEach((t) => fade(t, 0, 280));
+  const set = (P) => { bent = P; $('.zr', svg).setAttribute('d', `M0 ${P[0][1]}H${P[P.length - 1][0]}`); $('.ln', svg).setAttribute('d', path(P)); $('.ar0', svg).setAttribute('d', under(P, CHART)); $('.pt', svg).setAttribute('cy', P[P.length - 1][1]); };
+  const step = (now) => { if (me !== bend || !svg.isConnected) return; const t = Math.min(1, Math.max(0, (now - t0) / 280)), e = 1 - (1 - t) ** 3; if (t < 1) { set(A.map(([x, y], i) => [x + (B[i][0] - x) * e, y + (B[i][1] - y) * e])); requestAnimationFrame(step); } else { set(DRAWN.P); bent = null; } };
+  set(A); requestAnimationFrame(step);
+}
+
+/* ---------- the calendar ---------- */
+const heat = (n, big) => (!Math.round(n) ? 'z' : (n > 0 ? 'u' : 'd') + (Math.abs(n) > big ? ' h' : ''));
+/** One page of the calendar: the working days of month `m`, or the twelve months of its year. Weeks that have not begun are left out. */
+function calPage(m) {
+  if (ui.v === 'y') return `<div class="g y" data-key="y${m.slice(0, 4)}">${MONF.map((n, i) => { const k = `${m.slice(0, 4)}-${String(i + 1).padStart(2, '0')}`, v = sumM(k); return k >= FIRSTM && k <= LASTM ? `<button class="c ${heat(v, BIGM)}" data-a="month:${k}" aria-label="${n} ${signed(v)}"><small>${n}</small><b>${sg(v)}${short(v)}</b></button>` : `<div class="c"><small>${n}</small></div>`; }).join('')}</div>`;
+  const day = (d) => { const x = BY[d]; return !d ? '<i></i>' : !x ? `<div class="c"><small>${+d.slice(8)}</small></div>` : `<button class="c ${heat(x.pl, BIG)} ${x === LAST ? 'now' : ''}" data-a="day:${d}" aria-label="${full(d)} ${signed(x.pl)}"><small>${+d.slice(8)}</small><b>${sg(x.pl)}${short(x.pl)}</b></button>`; };
+  const until = [bkk().slice(0, 10), LAST.d].sort()[1], W = weeks(m).map((w) => w.slice(0, 5)).filter((w) => w.some(Boolean)), begun = W.filter((w) => w.find(Boolean) <= until);
+  return `<div class="g" data-key="${m}">${['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.'].map((q) => `<span>${q}</span>`).join('')}${(begun.length ? begun : W.slice(0, 1)).flat().map(day).join('')}</div>`;
+}
+const step = (n) => shiftM(ui.m, n * (ui.v === 'y' ? 12 : 1));
+const canGo = (n) => { const k = ui.v === 'y' ? 4 : 7; return n < 0 ? ui.m.slice(0, k) > FIRSTM.slice(0, k) : ui.m.slice(0, k) < LASTM.slice(0, k); };
+/** The page beside this one, for the finger to pull in; nothing at either end. */
+const neighbour = (n) => (canGo(n) ? calPage(step(n)) : '');
+function cal() {
+  const yr = ui.v === 'y', Y = ui.m.slice(0, 4), s = sumM(yr ? Y : ui.m);
+  return sec('cal', `<span data-v="${yr ? Y : ui.m}">${yr ? 'ปี ' + (+Y + 543) : monthName(ui.m)} <span class="${tone(s)}">${cur(s, 1)}</span></span>`, `<div><button data-a="v:${yr ? 'm' : 'y'}" data-key="v" aria-label="${yr ? 'ดูรายวัน' : 'ดูทั้งปี'}">${IC[yr ? 'calendar-days' : 'layout-grid']}</button><button data-a="mv:-1" ${canGo(-1) ? '' : 'disabled'} aria-label="ก่อนหน้า">${IC.left}</button><button data-a="mv:1" ${canGo(1) ? '' : 'disabled'} aria-label="ถัดไป">${IC.right}</button></div>`) + `<div class="box cal">${calPage(ui.m)}</div>`;
+}
+
+/* ---------- the next purchase, and months that were never recorded ---------- */
+const buys = () => S.dca.rows.filter((r) => r.amount);
+const buyRow = (r) => `<div class="r">${logo(r.symbol, r.name)}<span><b>${esc(r.name)}</b><small>มี ${nf(r.now)}% เป้า ${nf(r.target)}%</small></span><b>${cur(r.amount)}</b></div>`;
+const inDays = () => { const n = days(S.dca.next, bkk()); return n > 0 ? `อีก ${n} วัน` : 'วันนี้'; };
+function nextBuy() {
+  const L = buys(), n = L.length - 3; if (!L.length) return sec('buy', 'ซื้อรอบหน้า') + note('ยังไม่มีแผนซื้อ', 'plan:1', 'ตั้งแผน');
+  return sec('buy', 'ซื้อรอบหน้า', `<span>${inDays()}</span>`) + `<div class="box"><button class="r top" data-a="dca:1"><span><b>${full(S.dca.next)}</b><small>${S.plan.fromHabit ? 'แผนนี้คาดจากที่คุณเคยซื้อ' : `แบ่งซื้อ ${L.length} ตัว`}</small></span><b>${cur(S.dca.budget)}</b></button>${L.slice(0, 3).map(buyRow).join('')}<button class="more" data-a="dca:1">${n > 0 ? `ดูอีก ${n} ตัว` : 'ดูรายละเอียด'}${IC.right}</button></div>`;
+}
+/** A month without a purchase: one quiet row, so the calendar stays on the first screen. Both answers are in the sheet it opens. */
+function askRound() {
+  const r = S.rounds[0]; if (!r) return '';
+  return `<button class="box r ask1" data-a="round:1"><span class="em" style="--h:#e6ecfb">🗓️</span><span><b>${monthName(r.month)} ซื้อตามแผนไหม</b><small>${r.sent ? `${dm(r.sent.at)} โอนไป Dime ${whole(r.sent.amount)}` : S.rounds.length > 1 ? `ค้างอยู่ ${S.rounds.length} เดือน` : 'ยังไม่มีรายการซื้อ'}</small></span><i class="go1">${IC.right}</i></button>`;
+}
+const openRound = (r, again) => { F = { kind: 'round', month: r.month, date: r.date, sent: r.sent, again, rows: r.rows.map((x) => ({ symbol: x.symbol, name: x.name, amt: String(x.amount), first: true })), sel: -1, err: '' }; ui.sheet = 'round'; };
+SH.round = () => {
+  const left = F.again ? 0 : S.rounds.filter((r) => r.month !== F.month).length, sum = F.rows.reduce((n, r) => n + (+r.amt || 0), 0);
+  return { title: `${monthName(F.month)} ซื้อตามแผนไหม`, rec: true,
+    body: `<div class="sm"><strong>${exact(sum)}</strong><p>${F.sent ? `${dm(F.sent.at)} โอนไป Dime ${baht(F.sent.amount)}` : full(F.date)}${left ? ` ค้างอีก ${left} เดือน` : ''}</p></div><div class="box">${F.rows.map((r, i) => `<button class="r ${F.sel === i ? 'on' : ''}" aria-pressed="${F.sel === i}" data-a="pickrow:${i}">${logo(r.symbol, r.name)}<b>${esc(r.name)}</b><b class="n">${showAmt(r)}</b></button>`).join('')}</div><p class="nt in0">แตะตัวที่ยอดไม่ตรงเพื่อแก้ ราคาใช้ราคาปิดวันนั้น เมื่อวางรายการจาก Dime ยอดจริงจะมาแทน</p>`,
+    foot: `${F.sel >= 0 ? pad() : ''}${errLine()}<div class="bs">${wb('bt', 'skip:' + F.month, 'ไม่ได้ซื้อ')}${wb('bt a', 'save:1', 'ซื้อแล้ว', !sum)}</div>` };
+};
+/** After one month is answered the next one opens by itself, so five months are not ten taps. */
+async function nextRound(f, work) {
+  const r = await work;
+  if (r) { if (S.rounds.length && F === f && !f.again) openRound(S.rounds[0]); say(r.message, r.undo); }
+  draw();
+}
+
+/* ---------- the page ---------- */
+const WHAT = { 'THB=X': 'ค่าเงินบาท', SPY: 'ดัชนีสหรัฐ', QQQ: 'ดัชนีสหรัฐ', 'ปฏิทิน': 'ปฏิทิน', 'อีเมล': 'อีเมล', 'เตือน DCA': 'ปฏิทิน', 'เตือนทวงเงิน': 'ปฏิทิน' };
+const troubles = () => [...new Set((S.refresh?.errors || []).map((e) => WHAT[e.symbol] || (e.symbol === 'ราคา' ? 'ราคา' : 'ราคา ' + nm(e.symbol))))];
+const failed = () => { const L = troubles(); return priceFail || L.length ? note(`อัปเดต${L.length ? esc(L.join(', ')) : 'ราคา'}ไม่ได้ ใช้ค่าล่าสุดที่มี`, 'sync:1', syncing ? 'กำลังลอง' : 'ลองใหม่', syncing) : ''; };
+/** The market was still open when these prices were read. */
+const OPEN = 'ยังไม่ใช่ราคาปิด';
+const estText = () => `กองทุนหลัง ${dm(S.folio.navUntil)} เป็นค่าประมาณจากดัชนี`;
+function foot() {
+  const est = S.trades.filter((t) => t.source === 'plan').length, until = `มีรายการซื้อถึง ${dm(S.folio.lastTrade)}${est ? ` เป็นยอดประมาณ ${est} รายการ` : ''}`;
+  return `${days(bkk(), S.folio.lastTrade) > 40 ? '<div class="gap"></div>' + note(until, 'dime:1', 'เพิ่มจาก Dime') : `<p class="nt">${until}</p>`}${LAST.est && S.folio.navUntil ? `<p class="nt">${estText()}</p>` : ''}`;
+}
+V.home = () => {
+  if (!LAST) return `${hd()}<section class="card"><div id="hero" class="em0"><strong class="k">${S.trades.length ? 'รอราคา' : 'ยังไม่มีรายการซื้อ'}</strong><p>${S.trades.length ? `มี ${S.trades.length} รายการแล้ว แต่ยังโหลดราคาไม่ได้` : 'กำไรรายวัน กราฟ และปฏิทินจะอยู่ตรงนี้'}</p></div>${S.trades.length ? `<button class="go" data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังอัปเดต' : 'อัปเดตราคา'}</button>` : '<button class="go" data-a="dime:1">เพิ่มจาก Dime</button>'}</section>`;
+  const T = S.folio.total, mv = [...H].sort((a, b) => Math.abs(LAST.by[b.symbol] || 0) - Math.abs(LAST.by[a.symbol] || 0));
+  return `${hd()}
+  <section class="card" id="big"><div id="hero" data-v="${LAST.d}">${hero()}</div><div id="ch">${chart()}</div><div class="rg"><p data-v="${ui.r}">${reach()}</p><div class="sg">${RANGES.map(([k, n]) => `<button class="${ui.r === k ? 'on' : ''}" aria-pressed="${ui.r === k}" data-a="r:${k}">${n}</button>`).join('')}</div></div></section>
+  ${failed()}${askRound()}${cal()}
+  ${mv.length ? sec('mv', `ตัวที่ขยับ${isNow() ? 'วันนี้' : ' ' + wdm(LAST.d)}`, `<span>เส้น ${Math.max(...mv.map((h) => (S.spark[h.symbol] || []).length))} วันล่าสุด</span>`) + `<div class="mv" data-k="mv">${mv.map((h) => { const v = LAST.by[h.symbol] || 0; return `<button data-a="asset:${esc(h.symbol)}" data-key="mv-${esc(h.symbol)}"><b>${esc(h.name)}</b><small>${whole(h.value)}</small>${mini(S.spark[h.symbol], 84, 34, true)}<span class="chip ${tone(v)}">${arr(v)}${cur(v)}</span></button>`; }).join('')}</div>` : ''}
+  ${nextBuy()}
+  ${mv.length ? sec('own', 'ที่ถืออยู่', `<span>กำไรรวม <b class="${tone(T.gain)}">${signed(T.gain)}</b></span>`) + `<div class="ls">${H.map((h) => `<button class="r" data-a="asset:${esc(h.symbol)}">${logo(h.symbol, h.name)}<span><b>${esc(h.name)}</b><small>${nf(h.weight)}% ของพอร์ต</small></span><span><b>${cur(h.value)}</b><span class="d ${tone(h.gain)}">${arr(h.gain)}${cur(h.gain)}</span></span></button>`).join('')}</div>` : ''}
+  ${foot()}`;
+};
+
+/* ---------- sheets ---------- */
+const sum = (n, s, sub) => `<div class="sm" data-v="${ui.id}"><strong class="${s ? tone(n) : ''}">${cur(n, s)}</strong><p>${sub}</p></div>`;
+SH.day = () => {
+  const x = BY[ui.id]; if (!x) return null;
+  const i = D.indexOf(x), L = Object.entries(x.by).sort((a, b) => (x.pl > 0 ? b[1] - a[1] : a[1] - b[1])), mx = Math.max(...L.map((e) => Math.abs(e[1])), 1), est = S.trades.some((t) => t.source === 'plan' && t.at.startsWith(x.d));
+  const extra = [x.add > 0 ? `${x === LAST && isNow() ? 'วันนี้' : 'วันนั้น'}ซื้อเพิ่ม ${whole(x.add)}${est ? ' (ประมาณ)' : ''} ไม่นับเป็นกำไร` : '', x.d === S.live ? OPEN + ' ตัวเลขยังเปลี่ยนได้' : '', x.est ? estText() : ''].filter(Boolean);
+  return { title: full(x.d) + yearOf(x.d), body: `${sum(x.pl, 1, `<span class="d ${tone(x.pl)}">${arr(x.pl)}${nf(x.pct, 2)}%</span> พอร์ต ${whole(x.v)}`)}<div class="box wf">${L.map(([s, v]) => `<div class="r" data-key="${esc(s)}">${logo(s, nm(s))}<span>${esc(nm(s))}<i class="w"><i style="transform:translateX(${((Math.max(.02, Math.abs(v) / mx) - 1) * 100).toFixed(1)}%);background:var(--${v < 0 ? 'dn' : 'up'}f)"></i></i></span><b class="${tone(v)}">${cur(v, 1)}</b></div>`).join('') || '<p class="mt">ไม่มีตัวไหนขยับ</p>'}</div>${extra.map((t) => `<p class="nt in0">${t}</p>`).join('')}`,
+    foot: `<div class="bs"><button class="bt" data-key="d-1" ${D[i - 1] ? `data-a="day:${D[i - 1].d}"` : 'disabled'}>วันก่อนหน้า</button><button class="bt" data-key="d1" ${D[i + 1] ? `data-a="day:${D[i + 1].d}"` : 'disabled'}>วันถัดไป</button></div>` };
+};
+SH.dca = () => ({ title: 'ซื้อรอบหน้า', left: '<button class="lk" data-a="plan:dca">แก้แผน</button>',
+  body: `${sum(S.dca.budget, 0, `${full(S.dca.next)} ${inDays()}`)}<div class="box">${buys().map(buyRow).join('')}</div><p class="nt in0">${S.plan.fromHabit ? 'แผนนี้คาดจากที่คุณเคยซื้อ และจะเปลี่ยนตามรายการใหม่ จนกว่าคุณจะกดใช้แผนนี้ ' : ''}แบ่งเงินให้ใกล้เป้าที่ตั้ง ไม่ใช่คำแนะนำการลงทุน</p>${S.skipped.length ? `<h3>เดือนที่ตอบว่าไม่ได้ซื้อ</h3><div class="box tr">${S.skipped.map((r) => `<div class="r"><span><b>${monthName(r.month)}</b>${r.sent ? `<small>${dm(r.sent.at)} โอนไป Dime ${baht(r.sent.amount)}</small>` : ''}</span><button class="lk" data-a="reask:${r.month}">ตอบใหม่</button></div>`).join('')}</div>` : ''}`,
+  foot: S.plan.fromHabit || days(S.dca.next, bkk()) <= 0 ? `<div class="bs">${S.plan.fromHabit ? wb(days(S.dca.next, bkk()) <= 0 ? 'bt' : 'bt a', 'okplan:1', 'ใช้แผนนี้') : ''}${days(S.dca.next, bkk()) <= 0 ? '<button class="bt a" data-a="round:now">ซื้อแล้ว</button>' : ''}</div>` : '' });
+const DID = { buy: 'ซื้อ', sell: 'ขาย', dividend: 'ปันผล', switchIn: 'สลับเข้า', switchOut: 'สลับออก' };
+const ofAsset = (s) => S.trades.filter((t) => t.symbol === s || t.symbol + '-E' === s); // a fund that changed class keeps its purchases under the old code
+SH.asset = () => {
+  const h = hold(ui.id); if (!h) return null;
+  const n = S.dca.rows.find((r) => r.symbol === h.symbol) || {}, p = S.spark[h.symbol] || [], L = ofAsset(h.symbol), some = ui.all ? L : L.slice(0, 5), fund = h.kind === 'fund';
+  return { title: h.name, body: `${sum(h.value, 0, `<span class="d ${tone(h.gain)}">${arr(h.gain)}${cur(h.gain)} (${nf(h.gainPct, 1)}%)</span> ตั้งแต่ซื้อ`)}<div class="box pc1">${mini(p, width() - 76, 112)}<p>${fund ? 'NAV' : 'ราคา'} ${p.length} วันล่าสุด</p></div>${fund && LAST.est ? `<p class="nt in0">${estText()}</p>` : ''}<div class="box dl"><div><span>เงินที่ใส่ไป</span><b>${cur(h.cost)}</b></div><div><span>ซื้อมาแล้ว</span><b>${h.buys} ครั้ง</b></div><div><span>สัดส่วนในพอร์ต</span><b>${nf(h.weight, 1)}%</b></div><div><span>รอบหน้าซื้อ</span><b>${n.amount ? cur(n.amount) : 'ไม่ต้องซื้อ'}</b></div></div>
+  <h3>รายการ</h3><div class="box tr">${some.map((t) => `<button class="r" data-a="trade:${esc(t.id)}"><span><b>${DID[t.action] || ''}</b><small>${wdm(t.at)}${yearOf(t.at)}${t.source === 'plan' ? ' ยอดประมาณ' : ''}</small></span><b>${t.thb ? cur(t.thb) : nf(t.qty, 2) + ' หน่วย'}</b></button>`).join('')}${L.length > some.length ? `<button class="more" data-a="alltrades:1">ดูทั้งหมด ${L.length} รายการ</button>` : ''}</div>` };
+};
+/** One purchase. The only place where it can be deleted, so a slip of the finger on the list cannot do it. */
+SH.trade = () => {
+  const t = S.trades.find((x) => x.id === ui.tid); if (!t) return null;
+  const row = (k, v) => `<div class="r kv"><span>${k}</span><b>${v}</b></div>`, qty = (n) => n.toLocaleString('en-US', { maximumFractionDigits: 7 });
+  return { title: `${DID[t.action] || ''} ${nm(t.symbol)}`, left: `<button class="lk" data-a="asset:${esc(ui.id)}">กลับ</button>`,
+    body: `<div class="sm"><strong>${t.thb ? exact(t.thb) : qty(t.qty) + ' หน่วย'}</strong><p>${full(t.at)}${yearOf(t.at)}${t.source === 'plan' ? ' ยอดประมาณจากแผน' : ''}</p></div>${t.action === 'dividend' ? '' : `<div class="box">${t.qty ? row('จำนวน', qty(t.qty) + (t.ccy === 'USD' ? ' หุ้น' : ' หน่วย')) : ''}${t.price ? row('ราคาต่อหน่วย', (t.ccy === 'USD' ? '$' : '฿') + t.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })) : ''}</div>`}`,
+    foot: wb('bt rd wide', 'deltrade:' + t.id, 'ลบรายการนี้') };
+};
+
+const goMonth = (m) => { ui.m = m > LASTM ? LASTM : m < FIRSTM ? FIRSTM : m; };
+Object.assign(act, {
+  r: (v) => { if (v === ui.r) return; const from = bent || DRAWN.P; ui.r = v; draw(); morphLine(from); }, v: (v) => { ui.v = v; }, month: (v) => { goMonth(v); ui.v = 'm'; }, go: (n) => goMonth(step(n)), mv: (v) => { turn(+v); act.go(+v); },
+  day: (v) => { ui.sheet = 'day'; ui.id = v; ui.v = 'm'; goMonth(v.slice(0, 7)); }, dca: () => { ui.sheet = 'dca'; }, asset: (v) => { ui.sheet = 'asset'; if (ui.id !== v) ui.all = false; ui.id = v; }, trade: (id) => { ui.sheet = 'trade'; ui.tid = id; }, alltrades: () => { ui.all = true; },
+  round: (v) => openRound(v === 'now' ? { month: S.dca.next.slice(0, 7), date: S.dca.next, rows: buys() } : S.rounds[0]),
+  reask: (m) => { const r = S.skipped.find((x) => x.month === m); if (r) openRound(r, true); },
+  okplan: () => { const { budget, day, targets } = S.plan; tap('okplan:1', 'planSave', { budget, day, targets }); },
+  pickrow: (i) => { F.sel = F.sel === +i ? -1 : +i; },
+  skip: (m) => { if (ui.sheet === 'round') nextRound(F, submit('planSkip', { month: m }, 45e3, 'skip:' + m)); else tap('skip:' + m, 'planSkip', { month: m }); },
+  deltrade: (id) => { const k = 'deltrade:' + id; write(k, 'remove', { table: 'trades', ids: [id], rid: tries[k] = tries[k] || newId() }).then(({ r, err }) => { if (r) { ui.sheet = 'asset'; say('ลบแล้ว', r.undo); } else oops(err); draw(); }); }
+});

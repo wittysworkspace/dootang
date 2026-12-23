@@ -1,0 +1,78 @@
+'use strict';
+/* ตั้งค่า, the Dime sheet, the first connection, and the start of the app. */
+const num = (s) => Number(String(s).replace(/[, ]/g, '')) || 0;
+act.settings = () => { F = { kind: 'set', ownName: S.settings.ownName || '', remind: S.settings.remind !== false, err: '' }; F.was = pack(); ui.sheet = 'settings'; };
+const pack = () => JSON.stringify([F.ownName.trim(), F.remind]), changed = () => pack() !== F.was;
+typed.set = () => draw();
+act.remind = () => { F.remind = !F.remind; };
+act.leave = () => { F.ask = !F.ask; };
+act.goodbye = () => { disconnect(); };
+SH.settings = () => {
+  const errs = S.refresh?.errors || [], P = S.plan;
+  return { title: 'ตั้งค่า', rec: true,
+    body: `<h3>แผนซื้อ</h3><div class="box"><button class="r top" data-a="plan:settings"><span><b>${P.budget > 0 ? `${whole(P.budget)} ทุกวันที่ ${P.day}` : 'ยังไม่มีแผน'}</b><small>${P.fromHabit && P.budget > 0 ? 'คาดจากที่คุณเคยซื้อ ยังไม่ได้ยืนยัน' : 'งบ วันซื้อ และสัดส่วน'}</small></span><i class="go1">${IC.right}</i></button></div>
+    <h3>สลิป</h3><label class="box fr"><span>ชื่อของคุณ</span><input data-f="ownName" autocomplete="off" maxlength="60" placeholder="เช่น สมชาย ใจดี" value="${esc(F.ownName)}"></label><p class="nt in0">ใช้แยกเงินเข้าออก ถ้าไม่ใส่ สลิปจะนับเป็นเงินออก</p>
+    <h3>การเตือน</h3><button class="box sw" role="switch" aria-checked="${F.remind}" data-a="remind:1"><span>เตือนใน Google ปฏิทิน<small>วันซื้อ และงานที่รอเงินครบ 30 วัน</small></span><i></i></button>
+    <h3>ข้อมูล</h3><div class="box"><div class="r pl"><span><b>อัปเดตล่าสุด</b><small>${S.refresh ? clock(S.refresh.at) : 'ยังไม่เคย'}</small></span><button class="lk" data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังอัปเดต' : 'อัปเดต'}</button></div>${errs.map((e) => `<div class="r pl"><span><b>${esc(WHAT[e.symbol] || nm(e.symbol))}</b><small>${esc(plain(e.why))}</small></span></div>`).join('')}</div>
+    ${local ? '' : F.ask ? `<div class="box ak"><p>ลบข้อมูลในเครื่องนี้และเลิกเชื่อมต่อไหม ข้อมูลใน Google Sheet ยังอยู่ครบ</p><div class="bs"><button class="bt no" data-a="leave:1">ไม่</button><button class="bt rd" data-a="goodbye:1">เลิกเชื่อมต่อ</button></div></div>` : '<div class="box out"><button class="more rd" data-a="leave:1">เลิกเชื่อมต่อเครื่องนี้</button></div>'}`,
+    foot: changed() || busy || F.err ? `${errLine()}${wb('go', 'save:1', 'บันทึก', !changed())}` : '' };
+};
+async function saveSettings() { const r = await submit('settingsSave', { ownName: F.ownName.trim(), remind: F.remind }); if (r) { say(r.message, r.undo); draw(); } }
+
+/* ---------- the plan: budget, day and shares ---------- */
+/** `from` is the sheet to go back to; what was typed there is kept. */
+act.plan = (from) => {
+  const P = S.plan, t = (s) => P.targets[s] || 0; F = { kind: 'plan', from: SH[from] ? from : '', back: F, budget: P.budget ? commas(P.budget) : '', day: String(P.day || ''), err: '' };
+  F.list = [...S.symbols].sort((a, b) => t(b.symbol) - t(a.symbol)); F.list.forEach((s) => { F['t:' + s.symbol] = t(s.symbol) ? String(t(s.symbol)) : ''; }); F.was = JSON.stringify(plan()); ui.sheet = 'plan';
+};
+act.unplan = () => { const f = F; ui.sheet = f.from; F = f.back; };
+const plan = () => { const targets = {}; F.list.forEach((s) => { const n = num(F['t:' + s.symbol]); if (n > 0) targets[s.symbol] = n; }); return { budget: num(F.budget), day: num(F.day), targets }; };
+const share = () => F.list.reduce((n, s) => n + num(F['t:' + s.symbol]), 0), whole100 = () => Math.abs(share() - 100) < 0.5, same = () => JSON.stringify(plan()) === F.was;
+/** A guessed plan becomes the owner's own only by this button, changed or not. */
+const okPlan = () => whole100() && (!same() || !!S.plan.fromHabit);
+const totText = () => { const n = share(), d = 100 - n, t = (x) => nf(x, Math.abs(x * 10 % 10) > .01 ? 1 : 0); return `รวม ${t(n)}%${whole100() ? '' : d > 0 ? ` ขาดอีก ${t(d)}%` : ` เกินมา ${t(d)}%`}`; };
+const commas = (n) => Number(n).toLocaleString('en-US');
+/** Commas appear while the budget is typed, as long as the cursor is at the end. */
+typed.plan = (k) => { const el = document.activeElement; if (k === 'budget' && /^[\d,]+$/.test(F.budget) && el.selectionEnd === F.budget.length) F.budget = commas(num(F.budget)); draw(); };
+SH.plan = () => {
+  const box = (k, label, unit, mode) => `<label class="fr"><span>${label}</span><input data-f="${k}" inputmode="${mode}" autocomplete="off" value="${esc(F[k])}"><i>${unit}</i></label>`;
+  return { title: 'แผนซื้อ', rec: true, left: F.from ? '<button class="lk" data-a="unplan:1">กลับ</button>' : '',
+    body: `<div class="box">${box('budget', 'งบต่อเดือน', 'บาท', 'decimal')}${box('day', 'ซื้อทุกวันที่', '', 'numeric')}</div><h3>สัดส่วน</h3><div class="box">${F.list.map((s) => `<label class="r fr" data-key="${esc(s.symbol)}">${logo(s.symbol, s.name)}<b>${esc(s.name)}</b><span><input data-f="t:${esc(s.symbol)}" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="สัดส่วน ${esc(s.name)} เปอร์เซ็นต์" value="${esc(F['t:' + s.symbol])}"><i>%</i></span></label>`).join('')}</div><p class="nt in0">แบ่งเงินตามสัดส่วนที่คุณตั้ง ไม่ใช่คำแนะนำการลงทุน</p>`,
+    foot: `<p id="tot" class="${whole100() ? '' : 'dn'}" role="status">${totText()}</p>${errLine()}${wb('go', 'save:1', S.plan.fromHabit && same() ? 'ใช้แผนนี้' : 'บันทึกแผน', !okPlan())}` };
+};
+async function savePlan() {
+  const f = F, p = plan();
+  if (!(p.budget > 0)) { f.err = 'ใส่งบต่อเดือนก่อน'; draw(); return; }
+  if (!(p.day >= 1 && p.day <= 31 && p.day % 1 === 0)) { f.err = 'วันซื้อต้องเป็น 1 ถึง 31'; draw(); return; }
+  const r = await submit('planSave', p); if (!r) return;
+  if (f.from && !ui.sheet) { ui.sheet = f.from; F = f.back; } say(r.message, r.undo); draw();
+}
+
+/* ---------- Dime ---------- */
+act.dime = (text, inboxId) => { F = { kind: 'dime', text: inboxId ? text : '', inboxId, err: '' }; ui.sheet = 'dime'; };
+act.paste = () => { const bad = () => { F.err = 'วางเองไม่ได้ แตะค้างในช่องแล้วเลือกวาง'; draw(); }, f = F, c = navigator.clipboard; c && c.readText ? c.readText().then((t) => { if (F !== f) return; if (!t.trim()) return bad(); f.text = t; f.err = ''; draw(); }, bad) : bad(); };
+typed.dime = () => draw();
+SH.dime = () => { const has = !!F.text.trim(); return { title: 'เพิ่มจาก Dime', rec: true,
+  body: `<ol class="how"><li>แคปหน้า Activity ใน Dime</li><li>เปิดภาพ แตะค้างที่ตัวหนังสือ แล้วคัดลอกทั้งหมด</li><li>กลับมากดวาง</li></ol><textarea class="in" data-f="text" aria-label="ข้อความจาก Dime" placeholder="ข้อความจาก Dime">${esc(F.text)}</textarea><p class="nt in0">${F.inboxId ? 'รายการที่ไม่เห็นวันที่ ให้เติมบรรทัดวันที่ เช่น 22 Dec 2026' : 'วางหลายรายการพร้อมกันได้ รายการซ้ำจะข้ามให้'}</p>`,
+  foot: `${errLine()}<div class="bs">${has ? `<button class="bt" data-a="paste:1" data-key="paste">วางใหม่</button>${wb('bt a', 'save:1', 'เพิ่มรายการ')}` : '<button class="bt a" data-a="paste:1" data-key="paste">วาง</button>'}</div>` }; };
+async function saveDime() {
+  const f = F, r = await submit('ingest', { source: 'dime', manual: true, text: f.text, inboxId: f.inboxId }, 240e3); if (!r) return;
+  ui.tab = 'home';
+  // Some orders were left out: only their text stays here to be fixed. It also waits under อ่านไม่ออก if this is closed.
+  if (r.unread) { F = f; f.text = r.left; f.inboxId = r.leftId || f.inboxId; f.err = r.message + ' แก้ตรงนี้ได้เลย หรือปิดไปก่อนก็ได้ ข้อความรออยู่ในหน้ารับจ่าย'; ui.sheet = 'dime'; }
+  say(r.message, r.undo); draw();
+}
+
+/* ---------- before there is any data ---------- */
+/** The same shape as the page that will come, so nothing jumps when it does. */
+V.wait = () => `<div class="hd"><span></span><h1>พอร์ต</h1><span></span></div>${offline ? `<section class="card"><div id="hero" class="em0"><strong class="k">ยังโหลดข้อมูลไม่ได้</strong><p>${esc(offline)}</p></div><button class="go" data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังลอง' : 'ลองใหม่'}</button></section>` : `<section class="card" aria-busy="true" aria-label="กำลังโหลด"><div id="hero"><p><span class="sk s"></span></p><strong><span class="sk"></span></strong><p><span class="sk s"></span></p></div><div id="ch"><span class="sk w"></span></div><div class="rg"><p><span class="sk s"></span><b>&nbsp;</b></p><span class="sk g"></span></div></section><div class="t"><span class="sk s"></span></div><div class="box cal"><div class="g">${['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.'].map((q) => `<span>${q}</span>`).join('')}${'<div class="c z"></div>'.repeat(20)}</div></div>`}`;
+V.setup = () => `<div class="hd"><span></span><h1>DooTang</h1><span></span></div><section class="card su"><h2>เชื่อมกับข้อมูลของคุณ</h2><p>ใส่ครั้งเดียว ข้อมูลอยู่ในบัญชี Google ของคุณเท่านั้น</p><label class="fl2"><span>URL</span><input class="in" data-f="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="https://script.google.com/…/exec" value="${esc(F.url)}"></label><label class="fl2"><span>TOKEN</span><input class="in" data-f="token" type="password" autocomplete="off" value="${esc(F.token)}"></label>${errLine()}<button class="go" id="go" data-a="connect:1" ${busy ? 'disabled' : ''}>${busy ? 'กำลังเชื่อมต่อ' : 'เชื่อมต่อ'}</button></section>`;
+act.connect = async () => {
+  const f = F, url = f.url.trim(), token = f.token.trim(); if (busy) return;
+  if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) { f.err = 'URL ต้องขึ้นต้นด้วย https://script.google.com และลงท้ายด้วย /exec'; return; }
+  if (!token) { f.err = 'ใส่ TOKEN ด้วย'; return; }
+  busy = 'connect:1'; f.err = ''; draw(); const c = conn = { url, token };
+  try { await api('snapshot', {}, 90e3); store.set('conn', c); scrollTo(0, 0); } catch (e) { conn = null; F = { ...f, err: e.message }; }
+  busy = ''; draw(); if (conn) sync();
+};
+start();
