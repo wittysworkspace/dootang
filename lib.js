@@ -8,10 +8,11 @@ const nf = (n, d = 0) => Math.abs(n).toLocaleString('en-US', { minimumFractionDi
 /** Two decimals only when there is satang to show. */
 const dec = (n) => (Math.round(Math.abs(n) * 100) % 100 ? 2 : 0);
 const baht = (n) => '฿' + nf(n, dec(n)), whole = (n) => '฿' + nf(n);
-const sg = (n) => (Math.round(n) > 0 ? '+' : Math.round(n) < 0 ? '−' : ''), signed = (n) => sg(n) + whole(n);
-const tone = (n) => (Math.round(n) > 0 ? 'up' : Math.round(n) < 0 ? 'dn' : 'fl');
-const cur = (n, sign, d = 0) => `<span class="m">${sign ? sg(n) : ''}<i>฿</i>${nf(n, d)}</span>`, exact = (n) => cur(n, 0, dec(n));
-const total = (l) => l.reduce((n, x) => n + x.amount, 0);
+const near = (n, d) => Math.round(n * 10 ** d), sg = (n, d = 0) => (near(n, d) > 0 ? '+' : near(n, d) < 0 ? '−' : ''), signed = (n) => sg(n) + whole(n);
+const tone = (n, d = 0) => (near(n, d) > 0 ? 'up' : near(n, d) < 0 ? 'dn' : 'fl');
+const cur = (n, sign, d = 0) => `<span class="m">${sign ? sg(n, d) : ''}<i>฿</i>${nf(n, d)}</span>`, exact = (n) => cur(n, 0, dec(n));
+/** What a job brings in: what really came when it is paid, otherwise the price less the tax the client keeps back. */
+const worth = (j) => (j.paid && j.got) || (j.due ?? j.amount), total = (l) => l.reduce((n, x) => n + worth(x), 0);
 /** For a small cell: 123,456 does not fit, 123K does. */
 const short = (n) => { const a = Math.abs(n); return a >= 999500 ? nf(a / 1e6, a < 99.5e5 ? 1 : 0) + 'M' : a >= 99950 ? nf(a / 1e3) + 'K' : nf(a); };
 /** Whole baht for each part, so that what is shown adds up to the shown total. */

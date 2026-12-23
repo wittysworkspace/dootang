@@ -5,7 +5,10 @@ const ui = { tab: 'home', r: '3M', v: 'm', m: '', mm: '', shut: { aside: true },
 const store = { get: (k) => { try { return JSON.parse(localStorage.getItem('dt.' + k)); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('dt.' + k, JSON.stringify(v)); } catch { /* storage full or blocked: the app still works online */ } } };
 const local = ['localhost', '127.0.0.1'].includes(location.hostname);
 let conn = local ? { url: '/api', token: '' } : store.get('conn');
-let S = null;        // everything the server knows
+let S = null;        // what the pages show
+let T = null;        // all rows, on this phone. A change is worked out here at once, by the same code that runs in Google
+let Q = store.get('queue') || []; // changes that Google has not confirmed yet, oldest first; kept when the app is closed
+let edits = 0;       // goes up with every change here, so an answer that was asked for before it is not taken
 let F = null;        // the form being filled in, if any
 let busy = '';       // the tap being saved; only one at a time
 let settleUntil = 0; // a second tap of a double tap must not land on what appeared after saving
@@ -16,7 +19,43 @@ let tries = {};      // one id per unanswered tap, so tapping again repeats it i
 function take(state) {
   // Two answers can overtake each other. The server's clock says which one is newer.
   if (S && state.now < S.now) return;
-  S = state; tries = {}; store.set('state', S); derive();
+  S = state; tries = {}; if (!T) store.set('state', S); derive();
+}
+
+/* ---------- the rows on this phone ---------- */
+let flat = [], saving = 0;
+const io = {
+  now: () => new Date(), id: () => newId(),
+  read: (t) => (t === 'prices' ? flat : t === 'meta' ? Object.entries(T.meta).map(([key, value]) => ({ key, value })) : t === 'log' ? [] : T[t].map((r) => ({ ...r }))),
+  write: (t, rows) => { if (t === 'meta') T.meta = Object.fromEntries(rows.map((r) => [r.key, r.value])); else if (t !== 'log' && t !== 'prices') T[t] = rows; }
+};
+const here = (req) => Engine.Service(io).handle(req);
+/** Takes the rows as Google has them. */
+function adopt(raw) {
+  T = raw; flat = Object.entries(T.prices).flatMap(([symbol, days]) => Object.entries(days).map(([day, close]) => ({ symbol, day, close })));
+  S = null; take(here({ action: 'snapshot' }).state); later();
+}
+/** Written to the phone after the screen has been drawn. */
+const later = () => { clearTimeout(saving); saving = setTimeout(() => { if (T) store.set('raw', T); }, 300); };
+const keepQ = () => store.set('queue', Q);
+
+let sending = null, again = 0, retry = 0;
+/** Sends what waits, one by one and in order. Every change carries its own id, so sending it twice does it once. */
+const push = () => { if (sending) return sending; if (!Q.length || !conn) return Promise.resolve(); sending = pushAll().finally(() => { sending = null; draw(); }); draw(); return sending; };
+async function pushAll() {
+  const c = conn; let got = false; clearTimeout(again);
+  while (Q.length && conn === c) {
+    const q = Q[0], n = edits; let r;
+    try { r = await api(q.action, { ...q, ...(Q.length === 1 ? { want: 'raw' } : { quiet: true }) }, 240e3); } catch (e) {
+      if (conn !== c) return;
+      // No connection, or Google is busy: it stays and is tried again. A refusal is told, and the change is taken back below.
+      if (!e.said || (/รอสักครู่|ต่อแหล่งข้อมูล/.test(e.message) && (q.n = (q.n || 0) + 1) < 6)) { offline = e.said ? '' : e.message; retry = Math.min(60, (retry || 3) * 2); again = setTimeout(push, retry * 1e3); keepQ(); draw(); return; }
+      oops(`บันทึกขึ้น Google ไม่สำเร็จ: ${e.message}`);
+    }
+    Q.shift(); keepQ(); retry = 0; offline = ''; got = false;
+    if (r?.raw && !Q.length && n === edits) { adopt(r.raw); got = true; }
+  }
+  if (!got && !Q.length && conn === c) { const n = edits, r = await api('snapshot', { want: 'raw' }).catch(() => null); if (r?.raw && !Q.length && n === edits) adopt(r.raw); }
 }
 async function api(action, data = {}, ms = 45e3) {
   const c = conn, stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms); let r;
@@ -27,9 +66,9 @@ async function api(action, data = {}, ms = 45e3) {
   } catch { r = null; } finally { clearTimeout(timer); }
   // Disconnected or connected elsewhere while waiting: this answer is about data that must no longer be here.
   if (conn !== c) throw new Error('');
-  if (!r) throw new Error('ต่ออินเทอร์เน็ตหรือหลังบ้านไม่ได้ ลองอีกครั้ง');
-  if (!r.ok) { if (r.error === 'auth') { disconnect('รหัสเชื่อมต่อไม่ถูกต้อง ใส่ใหม่อีกครั้ง'); throw new Error('รหัสเชื่อมต่อไม่ถูกต้อง'); } throw new Error(plain(r.error)); }
-  if (r.state) take(r.state);
+  if (!r) throw new Error('เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง');
+  if (!r.ok) { if (r.error === 'auth') { disconnect('รหัสเชื่อมต่อไม่ถูกต้อง กรุณาใส่ใหม่'); throw new Error('รหัสเชื่อมต่อไม่ถูกต้อง'); } throw Object.assign(new Error(plain(r.error)), { said: true }); }
+  if (r.state && !T) take(r.state);
   return r;
 }
 /** A failure in words. Technical text from a price source or from Google says nothing to the owner. */
@@ -37,19 +76,29 @@ const plain = (e) => (/HTTP 429/.test(e) ? 'ถามราคาถี่เก
 /** `force` true comes from a button, 'pull' from pulling the page down, which has its own place to answer. */
 async function sync(force) {
   if (syncing || !conn) return;
-  const c = conn; syncing = true; if (force) draw();
+  const c = conn; syncing = true; draw();
   let fresh = false, bad = '';
   try {
-    await api('snapshot'); fresh = true; offline = '';
+    const pull = async (action, ms) => { const n = edits, r = await api(action, { want: 'raw' }, ms); if (conn !== c) throw new Error(''); if (r.raw && !Q.length && n === edits) adopt(r.raw); };
+    if (Q.length) { await push(); if (Q.length) throw new Error(offline || 'ยังส่งข้อมูลไม่ครบ'); } else await pull('snapshot');
+    fresh = true; offline = '';
     const age = S.refresh ? Date.now() - Date.parse(S.refresh.at) : Infinity;
-    if (force || age > (S.market.open || S.live ? 10 : 180) * 60e3) { draw(); await api('refresh', {}, 240e3); }
+    if (force || age > (S.market.open || S.live ? 10 : 180) * 60e3) { draw(); await pull('refresh', 240e3); }
     priceFail = false; if (force === true) say('อัปเดตแล้ว');
   } catch (e) { if (conn !== c) return; if (fresh) priceFail = true; else offline = e.message; bad = e.message; if (force) oops(e.message); }
   syncing = false; draw(); return bad;
 }
 /** Saves one thing. `key` is the tapped button's data-a, so that button can show it is working. */
 async function write(key, action, data, ms) {
-  if (busy) return { err: 'กำลังบันทึกอยู่' };
+  if (T) {
+    const req = { ...data, action, rid: data.rid || newId(), t: Date.now() }; let r;
+    try { r = here(JSON.parse(JSON.stringify(req))); } catch (e) { return { err: plain(e.message) }; }
+    // A question first: nothing has changed yet.
+    if (r.ask) return { r };
+    edits++; Q.push(req); keepQ(); S = null; take(r.state); later(); settleUntil = Date.now() + 350; setTimeout(push, 50);
+    return { r };
+  }
+  if (busy) return { err: 'กำลังบันทึกอยู่ รอสักครู่' };
   const c = conn; busy = key; draw(); let r = null, err = '';
   try { r = await api(action, data, ms); offline = ''; settleUntil = Date.now() + 450; } catch (e) { err = e.message; }
   if (conn !== c) return { err: '', gone: true };
@@ -73,15 +122,17 @@ async function submit(action, data, ms, key = 'save:1') {
   draw(); return r;
 }
 /** The form is gone because another one was opened meanwhile, so the message names what it was. */
-const lost = (f, err) => { const what = { job: f.name, money: `${f.name || f.cat} ${baht(+f.amt)}`, plan: 'แผนซื้อ', round: 'รายการซื้อ ' + monthName(f.month || S.today), dime: 'รายการจาก Dime', set: 'ตั้งค่า', close: findJ(f.id)?.title }[f.kind] || 'รายการก่อนหน้า'; return /ลองอีกครั้ง/.test(err) ? `"${what}" อาจยังไม่ได้บันทึก ดูในรายการก่อนจดใหม่` : `"${what}" ไม่ได้บันทึก ${err}`; };
+const lost = (f, err) => { const what = { job: f.name, money: `${f.name || f.cat} ${baht(+f.amt)}`, plan: 'แผน DCA', round: 'รายการซื้อ ' + monthName(f.month || S.today), dime: 'รายการจาก Dime', set: 'ตั้งค่า', close: findJ(f.id)?.title }[f.kind] || 'รายการก่อนหน้า'; return /ลองอีกครั้ง/.test(err) ? `"${what}" อาจยังไม่ได้บันทึก ดูในรายการก่อนจดใหม่` : `"${what}" ไม่ได้บันทึก ${err}`; };
 /** Same id on every retry of one form, so a lost answer cannot create a second row. */
 const newId = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 /* ---------- pieces used everywhere ---------- */
 const PAGES = { home: 'พอร์ต', jobs: 'งาน', cash: 'รับจ่าย' };
 /** The first row of a page. The same buttons sit in the compact bar that stays at the top after scrolling. */
+/** A small turning ring beside the title while anything goes to or comes from Google. */
+const ring = () => (syncing || sending ? '<i class="sy" role="status" aria-label="กำลังซิงก์"></i>' : '');
 const icons = () => [`<button data-a="settings:1" aria-label="ตั้งค่า">${IC.set}</button>`, ui.tab === 'home' ? `<button data-a="dime:1" aria-label="เพิ่มรายการจาก Dime">${IC.inbox}</button>` : '<span></span>'];
-const hd = () => { const [a, b] = icons(); return `<div class="hd">${a}<h1>${PAGES[ui.tab]}</h1>${b}</div>${offline ? `<p class="off" role="status">ออฟไลน์ ข้อมูลเมื่อ ${clock(S.now)}<button data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังลอง' : 'ลองใหม่'}</button></p>` : ''}`; };
+const hd = () => { const [a, b] = icons(); return `<div class="hd">${a}<h1><span>${PAGES[ui.tab]}${ring()}</span></h1>${b}</div>${offline ? `<p class="off" role="status">ออฟไลน์อยู่${Q.length ? ` รอส่ง ${Q.length} รายการ` : S.refresh ? ` ข้อมูลเมื่อ ${clock(S.refresh.at)}` : ''}<button data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังโหลด' : 'ลองใหม่'}</button></p>` : ''}`; };
 const sec = (k, title, right = '') => `<div class="t ${ui.shut[k] ? 'shut' : ''}" data-key="t-${k}"><button data-a="shut:${k}" aria-expanded="${!ui.shut[k]}">${title}</button>${right}</div>`;
 /** A button that saves: blocked while anything is being saved, and says so when it is the one. */
 const wb = (cls, a, text, off) => `<button class="${cls}" data-w data-a="${esc(a)}" ${busy || off ? 'disabled' : ''} ${busy === a ? 'aria-busy="true"' : ''}>${busy === a ? 'กำลังบันทึก' : text}</button>`;
@@ -107,8 +158,14 @@ const inForm = () => !!document.activeElement?.closest('.sh') && /^(INPUT|TEXTAR
 /** Chips and days that scroll sideways start at the chosen one; after that they stay where the owner left them. */
 const rowsAt = () => document.querySelectorAll('[data-k]').forEach((e) => { if (e.at) return; e.at = true; const o = e.querySelector('.on'); if (o) e.scrollLeft = o.offsetLeft - e.clientWidth / 2 + o.offsetWidth / 2; });
 /** Brings the screen in line with S, F and ui. Only what differs is touched. */
+/** The opening picture goes when there is something to show. It stays long enough for the logo to finish its line. */
+let opened = false;
+function unveil() {
+  if (opened) return; opened = true; const e = $('#sp'); if (!e) return;
+  setTimeout(() => { e.classList.add('go'); if (!still.matches) $('#app').animate([{ transform: 'translateY(14px)' }, { transform: 'none' }], { duration: 420, easing: EASE }); setTimeout(() => e.remove(), 380); }, Math.max(0, (still.matches ? 300 : 950) - performance.now()));
+}
 function draw() {
-  if (inHand()) return; late = false;
+  if (inHand()) return; late = false; if (S || !conn || offline) unveil();
   const held = document.activeElement?.closest?.('[data-a]')?.dataset.a, app = $('#app'), nav = $('#nav'), page = conn && S ? ui.tab : conn ? 'wait' : 'setup', same = page === shown;
   if (page === 'wait' || page === 'setup') {
     if (same) morph(app, V[page]()); else app.innerHTML = V[page]();
@@ -118,9 +175,9 @@ function draw() {
   if (same) morph(app, V[page]());
   else { if (V[shown]) ui.sy[shown] = from; app.innerHTML = V[page](); if (shown && shown !== 'wait') fade(app, .5, 110); lockY = ui.sy[page] || 0; }
   shown = page;
-  const [a, b] = icons(); morph($('#bar'), `${a}<b>${PAGES[page]}</b>${b}`);
+  const [a, b] = icons(); morph($('#bar'), `${a}<b><span>${PAGES[page]}${ring() || (offline ? '<i class="ofl">ออฟไลน์</i>' : '')}</span></b>${b}`);
   const todo = { jobs: asks().length, cash: unread().length }, at = TABS.findIndex(([k]) => k === page); nav.hidden = false;
-  morph(nav, `<i class="pill" style="transform:translateX(${at * 100}%)"></i>` + TABS.map(([k, i]) => `<button class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''} data-a="tab:${k}"><span>${IC[i]}${todo[k] ? `<em aria-label="รอคุณ ${todo[k]} เรื่อง">${todo[k]}</em>` : ''}</span>${PAGES[k]}</button>`).join(''));
+  morph(nav, `<i class="pill" style="transform:translateX(${at * 100}%)"></i>` + TABS.map(([k, i]) => `<button class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''} data-a="tab:${k}"><span>${IC[i]}${todo[k] ? `<em aria-label="มี ${todo[k]} เรื่องให้เช็ก">${todo[k]}</em>` : ''}</span>${PAGES[k]}</button>`).join(''));
   const open = drawSheet(), locked = document.body.classList.contains('lock'), closed = !open && locked;
   if (open && !locked) { lockY = same ? from : lockY; opener = held; }
   document.body.classList.toggle('lock', open); app.inert = nav.inert = $('#bar').inert = open;
@@ -171,8 +228,8 @@ document.addEventListener('focusout', () => setTimeout(() => { if (!inForm()) $(
 
 /* ---------- start, called by the last file ---------- */
 function disconnect(why) {
-  conn = S = null; busy = ''; offline = ''; ui.sy = {}; syncing = priceFail = false; tries = {}; undo = null; $('#to')?.remove(); Object.keys(older).forEach((m) => delete older[m]); ui.sheet = ''; ui.tab = 'home'; F = { kind: 'setup', url: '', token: '', err: why || '' };
-  try { Object.keys(localStorage).filter((k) => k.startsWith('dt.')).forEach((k) => localStorage.removeItem(k)); } catch { /* nothing stored */ }
+  if (!why) Q = []; conn = S = T = null; edits++; clearTimeout(again); clearTimeout(saving); busy = ''; offline = ''; ui.sy = {}; syncing = priceFail = false; tries = {}; undo = null; $('#to')?.remove(); Object.keys(older).forEach((m) => delete older[m]); ui.sheet = ''; ui.tab = 'home'; F = { kind: 'setup', url: '', token: '', err: why || '' };
+  try { Object.keys(localStorage).filter((k) => k.startsWith('dt.') && !(why && k === 'dt.queue')).forEach((k) => localStorage.removeItem(k)); } catch { /* nothing stored */ }
 }
 function start() {
   if (location.hash.startsWith('#setup=')) {
@@ -181,10 +238,17 @@ function start() {
   }
   if (!conn) F = { kind: 'setup', url: '', token: '', err: '' };
   // Last saved data first, so the page is there before the network answers.
-  try { S = conn && store.get('state'); if (S) derive(); } catch { S = null; }
+  try { const raw = conn && store.get('raw'); if (raw) adopt(raw); else { S = conn && store.get('state'); if (S) derive(); } } catch { S = T = null; }
   draw(); sync();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !ui.sheet) sync(); });
   addEventListener('online', () => sync());
+  document.addEventListener('visibilitychange', () => { if (document.hidden && T) { clearTimeout(saving); store.set('raw', T); } });
   setInterval(() => { if (!document.hidden && !ui.sheet && S && !offline && S.today !== bkk().slice(0, 10)) sync(); }, 60e3); // a new day began with the app open
-  if ('serviceWorker' in navigator && !local) navigator.serviceWorker.register('sw.js').catch(() => {}); // without it the app still works online
+  if ('serviceWorker' in navigator && !local) {
+    const sw = navigator.serviceWorker, first = !sw.controller; let next = false;
+    sw.register('sw.js').then((r) => document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); })).catch(() => {}); // without it the app still works online
+    // A new version is in place: used at once right after opening, otherwise the next time the app is put away.
+    sw.addEventListener('controllerchange', () => { if (first) return; if (performance.now() < 8e3 && !ui.sheet) location.reload(); else next = true; });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && next && !ui.sheet) location.reload(); });
+  }
 }

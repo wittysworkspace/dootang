@@ -208,7 +208,7 @@ async function letGo(e) {
   const p = $('#ptr'), text = $('#ptr b');
   if (h.px < PULL || e.type === 'touchcancel') { pulled(0, 260); return; }
   p.className = 'busy'; text.textContent = ''; pulled(46, 260);
-  const bad = await sync('pull'); p.className = 'done'; text.textContent = bad ? 'อัปเดตไม่ได้' : 'อัปเดตแล้ว ' + bkk().slice(11, 16); fade(text);
+  const bad = await sync('pull'); p.className = 'done'; text.textContent = bad ? 'อัปเดตไม่สำเร็จ' : 'อัปเดตแล้ว ' + bkk().slice(11, 16); fade(text);
   setTimeout(() => { if (!pull) pulled(0, 300); }, 900);
 }
 document.addEventListener('touchend', letGo); document.addEventListener('touchcancel', letGo);
