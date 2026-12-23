@@ -26,7 +26,7 @@ function take(state) {
 let flat = [], saving = 0;
 const io = {
   now: () => new Date(), id: () => newId(),
-  read: (t) => (t === 'prices' ? flat : t === 'meta' ? Object.entries(T.meta).map(([key, value]) => ({ key, value })) : t === 'log' ? [] : T[t].map((r) => ({ ...r }))),
+  read: (t) => (t === 'prices' ? flat : !T[t] && t !== 'log' ? [] : t === 'meta' ? Object.entries(T.meta).map(([key, value]) => ({ key, value })) : t === 'log' ? [] : T[t].map((r) => ({ ...r }))),
   write: (t, rows) => { if (t === 'meta') T.meta = Object.fromEntries(rows.map((r) => [r.key, r.value])); else if (t !== 'log' && t !== 'prices') T[t] = rows; }
 };
 const here = (req) => Engine.Service(io).handle(req);
@@ -73,20 +73,30 @@ async function api(action, data = {}, ms = 45e3) {
 }
 /** A failure in words. Technical text from a price source or from Google says nothing to the owner. */
 const plain = (e) => (/HTTP 429/.test(e) ? 'ถามราคาถี่เกินไป รอสักพักแล้วจะลองใหม่เอง' : /[ก-๙]/.test(e) && !/HTTP|Error:/.test(e) ? e : 'ต่อแหล่งข้อมูลไม่ได้ จะลองใหม่เอง');
-/** `force` true comes from a button, 'pull' from pulling the page down, which has its own place to answer. */
+/** What an update brought, in one line: the owner asked for it and wants to see that something happened. */
+function brought(was) {
+  const more = S.money.filter((m) => !was.ids.has(m.id)).length, now = S.folio.total?.mv, d = now === undefined || was.mv === undefined ? 0 : now - was.mv;
+  return [more ? `มีรายการใหม่ ${more} รายการ` : '', Math.abs(d) >= .01 ? `พอร์ต ${sg(d, 2)}${baht(d)}` : ''].filter(Boolean).join(' · ');
+}
+const mark = () => ({ mv: S?.folio.total?.mv, ids: new Set((S?.money || []).map((m) => m.id)) });
+let asked = null; // the owner is waiting for an answer: what was on the screen when they asked
+/** `force`: the owner asked for it, by pulling the page down or with a button. The prices come first; mail and calendar follow without a ring. */
 async function sync(force) {
-  if (syncing || !conn) return;
+  if (!conn) return; if (force && S) asked = asked || mark();
+  if (syncing) return;
   const c = conn; syncing = true; draw();
-  let fresh = false, bad = '';
+  let mail = false; const pull = async (action, ms, more) => { const n = edits, r = await api(action, { want: 'raw', ...more }, ms); if (conn !== c) throw new Error(''); if (r.raw && !Q.length && n === edits) adopt(r.raw); };
   try {
-    const pull = async (action, ms) => { const n = edits, r = await api(action, { want: 'raw' }, ms); if (conn !== c) throw new Error(''); if (r.raw && !Q.length && n === edits) adopt(r.raw); };
-    if (Q.length) { await push(); if (Q.length) throw new Error(offline || 'ยังส่งข้อมูลไม่ครบ'); } else await pull('snapshot');
-    fresh = true; offline = '';
-    const age = S.refresh ? Date.now() - Date.parse(S.refresh.at) : Infinity;
-    if (force || age > (S.market.open || S.live ? 10 : 180) * 60e3) { draw(); await pull('refresh', 240e3); }
-    priceFail = false; if (force === true) say('อัปเดตแล้ว');
-  } catch (e) { if (conn !== c) return; if (fresh) priceFail = true; else offline = e.message; bad = e.message; if (force) oops(e.message); }
-  syncing = false; draw(); return bad;
+    if (Q.length) { await push(); if (Q.length) throw new Error(offline || 'ยังส่งข้อมูลไม่ครบ'); }
+    const old = () => { const age = S?.refresh ? Date.now() - Date.parse(S.refresh.at) : Infinity; return !!S && (asked || age > (S.market.open || S.live ? 10 : 180) * 60e3); };
+    // One question to Google instead of two when it is clear that the prices are wanted.
+    if (!old()) await pull('snapshot');
+    // An older version in Google does everything at once and does not know the two parts.
+    if (old()) { const parts = T?.v === Engine.VERSION; await pull('refresh', parts ? 120e3 : 240e3, parts ? { only: 'prices' } : {}); mail = parts; }
+    offline = ''; priceFail = false; if (asked) say(brought(asked) || (S.market.open ? 'อัปเดตแล้ว ราคายังเท่าเดิม' : 'อัปเดตแล้ว ตลาดปิดอยู่ ราคาเท่าเดิม'));
+  } catch (e) { if (conn !== c) return; if (S && e.said) priceFail = true; else offline = e.message; if (asked) oops(e.message); }
+  asked = null; syncing = false; draw();
+  if (mail) try { const was = mark(); await pull('refresh', 240e3, { only: 'mail' }); const more = brought({ ...was, mv: undefined }); if (more) say(more); draw(); } catch { /* the next time brings it */ }
 }
 /** Saves one thing. `key` is the tapped button's data-a, so that button can show it is working. */
 async function write(key, action, data, ms) {
@@ -114,7 +124,7 @@ async function tap(key, action, data, kind) {
 async function submit(action, data, ms, key = 'save:1') {
   const f = F, sheet = ui.sheet, ids = f.scope ? tries : f.ids = f.ids || {}, k = (f.scope || '') + action; f.err = '';
   // A new row already carries its own id.
-  const { r, err, gone } = await write(key, action, /Add$/.test(action) ? data : { ...data, rid: ids[k] = ids[k] || newId() }, ms);
+  const { r, err, gone } = await write(key, action, /^(job|money)Add$/.test(action) ? data : { ...data, rid: ids[k] = ids[k] || newId() }, ms);
   if (gone) { draw(); return null; } // disconnected, or the key was refused: the setup form is on screen now
   // Money that fits came in meanwhile. Nothing is saved yet; the owner says whether it is this.
   if (r && r.ask) { F = f; ui.sheet = 'close'; draw(); return null; }
@@ -122,15 +132,15 @@ async function submit(action, data, ms, key = 'save:1') {
   draw(); return r;
 }
 /** The form is gone because another one was opened meanwhile, so the message names what it was. */
-const lost = (f, err) => { const what = { job: f.name, money: `${f.name || f.cat} ${baht(+f.amt)}`, plan: 'แผน DCA', round: 'รายการซื้อ ' + monthName(f.month || S.today), dime: 'รายการจาก Dime', set: 'ตั้งค่า', close: findJ(f.id)?.title }[f.kind] || 'รายการก่อนหน้า'; return /ลองอีกครั้ง/.test(err) ? `"${what}" อาจยังไม่ได้บันทึก ดูในรายการก่อนจดใหม่` : `"${what}" ไม่ได้บันทึก ${err}`; };
+const lost = (f, err) => { const what = { job: f.name, proj: f.name, lap: 'รอบงาน', pay: 'รับเงิน', money: `${f.name || f.cat} ${baht(+f.amt)}`, plan: 'แผน DCA', round: 'รายการซื้อ ' + monthName(f.month || S.today), dime: 'รายการจาก Dime', set: 'ตั้งค่า', close: findJ(f.id)?.title }[f.kind] || 'รายการก่อนหน้า'; return /ลองอีกครั้ง/.test(err) ? `"${what}" อาจยังไม่ได้บันทึก ดูในรายการก่อนเพิ่มใหม่` : `"${what}" ไม่ได้บันทึก ${err}`; };
 /** Same id on every retry of one form, so a lost answer cannot create a second row. */
 const newId = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 /* ---------- pieces used everywhere ---------- */
 const PAGES = { home: 'พอร์ต', jobs: 'งาน', cash: 'รับจ่าย' };
 /** The first row of a page. The same buttons sit in the compact bar that stays at the top after scrolling. */
-/** A small turning ring beside the title while anything goes to or comes from Google. */
-const ring = () => (syncing || sending ? '<i class="sy" role="status" aria-label="กำลังซิงก์"></i>' : '');
+/** The one sign that prices are on their way. What is being saved needs none: it is already on the screen. */
+const ring = () => (syncing ? '<i class="sy" role="status" aria-label="กำลังซิงก์"></i>' : '');
 const icons = () => [`<button data-a="settings:1" aria-label="ตั้งค่า">${IC.set}</button>`, ui.tab === 'home' ? `<button data-a="dime:1" aria-label="เพิ่มรายการจาก Dime">${IC.inbox}</button>` : '<span></span>'];
 const hd = () => { const [a, b] = icons(); return `<div class="hd">${a}<h1><span>${PAGES[ui.tab]}${ring()}</span></h1>${b}</div>${offline ? `<p class="off" role="status">ออฟไลน์อยู่${Q.length ? ` รอส่ง ${Q.length} รายการ` : S.refresh ? ` ข้อมูลเมื่อ ${clock(S.refresh.at)}` : ''}<button data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังโหลด' : 'ลองใหม่'}</button></p>` : ''}`; };
 const sec = (k, title, right = '') => `<div class="t ${ui.shut[k] ? 'shut' : ''}" data-key="t-${k}"><button data-a="shut:${k}" aria-expanded="${!ui.shut[k]}">${title}</button>${right}</div>`;
@@ -146,8 +156,8 @@ const TICK = '<svg class="tk" viewBox="0 0 24 24" aria-hidden="true"><circle cx=
 function say(text, back, kind = 'ok') {
   const has = back && (back.meta || (back.rows || []).length || Object.values(back.added || {}).some((l) => l.length));
   undo = has ? back : null; $('#to')?.remove();
-  const e = document.createElement('div'); e.id = 'to'; e.className = kind; e.setAttribute('role', kind === 'err' ? 'alert' : 'status'); e.innerHTML = `${kind === 'err' ? '' : TICK}<span>${esc(text)}</span>${has ? '<button data-a="undo:1">เลิกทำ</button>' : ''}`;
-  document.body.append(e); clearTimeout(toastTimer); toastTimer = setTimeout(() => { e.classList.add('bye'); setTimeout(() => e.remove(), 200); }, has ? 7000 : 3500);
+  const e = document.createElement('div'); e.id = 'to'; e.className = kind; e.born = performance.now(); e.setAttribute('role', kind === 'err' ? 'alert' : 'status'); e.innerHTML = `${kind === 'err' ? '' : TICK}<span>${esc(text)}</span>${has ? '<button data-a="undo:1">เลิกทำ</button>' : ''}`;
+  document.body.append(e); clearTimeout(toastTimer); toastTimer = setTimeout(() => { e.classList.add('bye'); setTimeout(() => e.remove(), 200); }, has ? 5000 : 3000);
 }
 const oops = (text) => say(text, null, 'err');
 
@@ -176,8 +186,8 @@ function draw() {
   else { if (V[shown]) ui.sy[shown] = from; app.innerHTML = V[page](); if (shown && shown !== 'wait') fade(app, .5, 110); lockY = ui.sy[page] || 0; }
   shown = page;
   const [a, b] = icons(); morph($('#bar'), `${a}<b><span>${PAGES[page]}${ring() || (offline ? '<i class="ofl">ออฟไลน์</i>' : '')}</span></b>${b}`);
-  const todo = { jobs: asks().length, cash: unread().length }, at = TABS.findIndex(([k]) => k === page); nav.hidden = false;
-  morph(nav, `<i class="pill" style="transform:translateX(${at * 100}%)"></i>` + TABS.map(([k, i]) => `<button class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''} data-a="tab:${k}"><span>${IC[i]}${todo[k] ? `<em aria-label="มี ${todo[k]} เรื่องให้เช็ก">${todo[k]}</em>` : ''}</span>${PAGES[k]}</button>`).join(''));
+  const todo = { jobs: asks().length, cash: unread().length + bigOuts().length }, at = TABS.findIndex(([k]) => k === page); nav.hidden = false;
+  morph(nav, `<i class="pill" style="transform:translateX(${at * 100}%)"></i>` + TABS.map(([k, i]) => `<button class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''} data-a="tab:${k}"><span>${IC[i]}${todo[k] ? `<em aria-label="${todo[k]} รายการรอตรวจสอบ">${todo[k]}</em>` : ''}</span>${PAGES[k]}</button>`).join(''));
   const open = drawSheet(), locked = document.body.classList.contains('lock'), closed = !open && locked;
   if (open && !locked) { lockY = same ? from : lockY; opener = held; }
   document.body.classList.toggle('lock', open); app.inert = nav.inert = $('#bar').inert = open;
@@ -188,7 +198,9 @@ function draw() {
 }
 function drawSheet() {
   const s = ui.sheet && SH[ui.sheet](), loose = ui.loose; ui.loose = false; if (!s) { ui.sheet = ''; hideSheet(loose); return false; }
-  const next = showSheet(ui.sheet, s.title, `<div class="gb"></div><header class="h">${s.left || '<span></span>'}<h2>${esc(s.title)}</h2><button class="cl" data-a="close:1" aria-label="ปิด"><i>${IC.x}</i></button></header><div class="bd">${s.body}</div><div class="ft">${s.foot || ''}</div>`, s.rec);
+  const to = $('#to'), next = showSheet(ui.sheet, s.title, `<div class="gb"></div><header class="h">${s.left || '<span></span>'}<h2>${esc(s.title)}</h2><button class="cl" data-a="close:1" aria-label="ปิด"><i>${IC.x}</i></button></header><div class="bd">${s.body}</div><div class="ft">${s.foot || ''}</div>`, s.rec);
+  // What was said belongs to the page before; only words of this very moment go along.
+  if (next && to && performance.now() - to.born > 300) to.remove();
   if (next) { $('.in:not(.old) .bd').scrollTop = 0; $('.in:not(.old) .cl').focus({ preventScroll: true }); }
   return true;
 }
@@ -219,12 +231,24 @@ addEventListener('resize', () => { if (innerWidth !== wide) { wide = innerWidth;
 function fit() {
   const v = window.visualViewport; if (!v || v.scale > 1.01) return;
   const kb = innerHeight - v.height - v.offsetTop, st = document.documentElement.style;
-  st.setProperty('--kb', kb > 80 ? kb + 'px' : '0px'); st.setProperty('--vh', v.height + 'px');
+  st.setProperty('--kb', kb > 80 ? kb + 'px' : '0px'); st.setProperty('--vh', v.height + 'px'); hold0();
+}
+/** While the keyboard is up the top of the sheet stays where it was, unless too little of it would be left. */
+let topAt = null;
+function hold0() {
+  const el = $('.sh'); if (!el) { topAt = null; return; }
+  if (!el.classList.contains('typing')) { topAt = null; el.style.top = ''; return; }
+  const kb = parseFloat(document.documentElement.style.getPropertyValue('--kb')) || 0, low = $('#bar').offsetHeight - 44;
+  if (!kb) { el.style.top = ''; return; }
+  el.style.top = Math.max(low + 8, Math.min(topAt ?? 9e3, innerHeight - kb - 400)) + 'px';
+  const a = document.activeElement; if (el.contains(a)) a.scrollIntoView({ block: 'nearest' });
 }
 window.visualViewport?.addEventListener('resize', fit); window.visualViewport?.addEventListener('scroll', fit);
-document.addEventListener('focusin', () => { if (inForm() && document.activeElement.type !== 'date') $('.sh')?.classList.add('typing'); });
+document.addEventListener('focusin', () => { if (inForm() && document.activeElement.type !== 'date') { const el = $('.sh'); if (!el.classList.contains('typing')) { topAt = el.getBoundingClientRect().top; el.classList.add('typing'); hold0(); } } });
+// Names are one line in a field that may grow; the return key is done.
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches?.('textarea.one')) { e.preventDefault(); e.target.blur(); } });
 // Only here, and late on purpose: a tap on a button moves focus first, and the button must not move from under the finger.
-document.addEventListener('focusout', () => setTimeout(() => { if (!inForm()) $('.sh')?.classList.remove('typing'); }, 250));
+document.addEventListener('focusout', () => setTimeout(() => { if (!inForm()) { $('.sh')?.classList.remove('typing'); hold0(); } }, 250));
 
 /* ---------- start, called by the last file ---------- */
 function disconnect(why) {

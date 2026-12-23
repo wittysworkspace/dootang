@@ -10,10 +10,10 @@ act.goodbye = () => { disconnect(); };
 SH.settings = () => {
   const errs = S.refresh?.errors || [], P = S.plan;
   return { title: 'ตั้งค่า', rec: true,
-    body: `<h3>แผน DCA</h3><div class="box"><button class="r top" data-a="plan:settings"><span><b>${P.budget > 0 ? `${whole(P.budget)} ทุกวันที่ ${P.day}` : 'ยังไม่มีแผน'}</b><small>${P.fromHabit && P.budget > 0 ? 'คิดจากที่คุณซื้อประจำ แตะเพื่อแก้' : 'แก้งบ วันซื้อ และสัดส่วน'}</small></span><i class="go1">${IC.right}</i></button></div>
-    <h3>สลิป</h3><label class="box fr"><span>ชื่อบัญชีของคุณ</span><input data-f="ownName" autocomplete="off" maxlength="60" placeholder="เช่น สมชาย ใจดี" value="${esc(F.ownName)}"></label><p class="nt in0">ใช้ดูว่าสลิปเป็นเงินเข้าหรือเงินออก ถ้าไม่ใส่จะนับเป็นเงินออกไว้ก่อน</p>
-    <h3>การเตือน</h3><button class="box sw" role="switch" aria-checked="${F.remind}" data-a="remind:1"><span>เตือนผ่าน Google Calendar<small>ก่อนวัน DCA และเมื่องานรอเงินครบ 30 วัน</small></span><i></i></button>
-    <h3>ข้อมูล</h3><div class="box"><div class="r pl"><span><b>อัปเดตล่าสุด</b><small>${S.refresh ? clock(S.refresh.at) : 'ยังไม่เคย'}</small></span><button class="lk" data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังอัปเดต' : 'อัปเดต'}</button></div>${Q.length ? `<div class="r pl"><span><b>รอส่งขึ้น Google ${Q.length} รายการ</b><small>จะส่งให้เองเมื่อมีอินเทอร์เน็ต</small></span></div>` : ''}${S.codes ? `<div class="r pl"><span><b>ข้ามข้อความ OTP ${S.codes} ข้อความ</b><small>ใน 30 วัน แอปไม่ได้เก็บไว้</small></span></div>` : ''}${errs.map((e) => `<div class="r pl"><span><b>${esc(WHAT[e.symbol] || nm(e.symbol))}</b><small>${esc(plain(e.why))}</small></span></div>`).join('')}</div>
+    body: `<h3>แผน DCA</h3><div class="box"><button class="r top" data-a="plan:settings"><span><b>${P.budget > 0 ? `${whole(P.budget)} ทุกวันที่ ${P.day}` : 'ยังไม่มีแผน'}</b><small>${P.fromHabit && P.budget > 0 ? 'คิดจากที่ซื้อประจำ แตะเพื่อแก้' : 'งบ วันซื้อ และสัดส่วน'}</small></span><i class="go1">${IC.right}</i></button></div>
+    <h3>สลิป</h3><label class="box fr"><span>ชื่อบัญชีของคุณ</span><input data-f="ownName" autocomplete="off" maxlength="60" placeholder="เช่น สมชาย ใจดี" value="${esc(F.ownName)}"></label><p class="nt in0">ใช้แยกสลิปเงินเข้ากับเงินออก ถ้าไม่ใส่จะนับเป็นเงินออก</p>
+    <h3>การเตือน</h3><button class="box sw" role="switch" aria-checked="${F.remind}" data-a="remind:1"><span>เตือนผ่าน Google Calendar<small>ก่อนวัน DCA และเมื่องานค้างรับครบ 30 วัน</small></span><i></i></button>
+    <h3>ข้อมูล</h3><div class="box"><div class="r pl"><span><b>อัปเดตล่าสุด</b><small>${S.refresh ? clock(S.refresh.at) : 'ยังไม่เคย'}</small></span><button class="lk" data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังอัปเดต' : 'อัปเดต'}</button></div>${Q.length ? `<div class="r pl"><span><b>รอส่งขึ้น Google ${Q.length} รายการ</b><small>จะส่งเองเมื่อมีอินเทอร์เน็ต</small></span></div>` : ''}${S.codes ? `<div class="r pl"><span><b>ข้ามข้อความ OTP ${S.codes} ข้อความ</b><small>ใน 30 วันล่าสุด แอปไม่เก็บข้อความเหล่านี้</small></span></div>` : ''}${errs.map((e) => `<div class="r pl"><span><b>${esc(WHAT[e.symbol] || nm(e.symbol))}</b><small>${esc(plain(e.why))}</small></span></div>`).join('')}</div>
     ${local ? '' : F.ask ? `<div class="box ak"><p>ออกจากระบบในเครื่องนี้ใช่ไหม ข้อมูลใน Google Sheet ยังอยู่ครบ${Q.length ? ` แต่มี ${Q.length} รายการที่ยังไม่ได้ส่งขึ้น Google จะหายไป` : ''}</p><div class="bs"><button class="bt no" data-a="leave:1">ยกเลิก</button><button class="bt rd" data-a="goodbye:1">ออกจากระบบ</button></div></div>` : '<div class="box out"><button class="more rd" data-a="leave:1">ออกจากระบบ</button></div>'}<p class="ver">DooTang ${Engine.VERSION}${T?.v === Engine.VERSION ? '' : '<br>โค้ดใน Google ยังเป็นเวอร์ชันเก่า'}</p>`,
     foot: changed() || busy || F.err ? `${errLine()}${wb('go', 'save:1', 'บันทึก', !changed())}` : '' };
 };
@@ -37,7 +37,7 @@ typed.plan = (k) => { const el = document.activeElement; if (k === 'budget' && /
 SH.plan = () => {
   const box = (k, label, unit, mode) => `<label class="fr"><span>${label}</span><input data-f="${k}" inputmode="${mode}" autocomplete="off" value="${esc(F[k])}"><i>${unit}</i></label>`;
   return { title: 'แผน DCA', rec: true, left: F.from ? '<button class="lk" data-a="unplan:1">กลับ</button>' : '',
-    body: `<div class="box">${box('budget', 'งบต่อเดือน', 'บาท', 'decimal')}${box('day', 'ซื้อทุกวันที่', '', 'numeric')}</div><h3>สัดส่วน</h3><div class="box">${F.list.map((s) => `<label class="r fr" data-key="${esc(s.symbol)}">${logo(s.symbol, s.name)}<b>${esc(s.name)}</b><span><input data-f="t:${esc(s.symbol)}" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="สัดส่วน ${esc(s.name)} เปอร์เซ็นต์" value="${esc(F['t:' + s.symbol])}"><i>%</i></span></label>`).join('')}</div><p class="nt in0">สัดส่วนรวมกันต้องได้ 100% แอปแค่ช่วยแบ่งเงิน ไม่ใช่คำแนะนำการลงทุน</p>`,
+    body: `<div class="box">${box('budget', 'งบต่อเดือน', 'บาท', 'decimal')}${box('day', 'ซื้อทุกวันที่', '', 'numeric')}</div><h3>สัดส่วน</h3><div class="box">${F.list.map((s) => `<label class="r fr" data-key="${esc(s.symbol)}">${logo(s.symbol, s.name)}<b>${esc(s.name)}</b><span><input data-f="t:${esc(s.symbol)}" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="สัดส่วน ${esc(s.name)} เปอร์เซ็นต์" value="${esc(F['t:' + s.symbol])}"><i>%</i></span></label>`).join('')}</div><p class="nt in0">รวมกันต้องได้ 100% แอปช่วยแบ่งเงินเท่านั้น ไม่ใช่คำแนะนำการลงทุน</p>`,
     foot: `<p id="tot" class="${whole100() ? '' : 'dn'}" role="status">${totText()}</p>${errLine()}${wb('go', 'save:1', S.plan.fromHabit && same() ? 'ใช้แผนนี้' : 'บันทึกแผน', !okPlan())}` };
 };
 async function savePlan() {
@@ -50,16 +50,16 @@ async function savePlan() {
 
 /* ---------- Dime ---------- */
 act.dime = (text, inboxId) => { F = { kind: 'dime', text: inboxId ? text : '', inboxId, err: '' }; ui.sheet = 'dime'; };
-act.paste = () => { const bad = () => { F.err = 'กดวางให้ไม่ได้ ลองแตะค้างในช่องแล้วเลือกวาง'; draw(); }, f = F, c = navigator.clipboard; c && c.readText ? c.readText().then((t) => { if (F !== f) return; if (!t.trim()) return bad(); f.text = t; f.err = ''; draw(); }, bad) : bad(); };
+act.paste = () => { const bad = () => { F.err = 'วางไม่ได้ แตะค้างในช่องแล้วเลือกวาง'; draw(); }, f = F, c = navigator.clipboard; c && c.readText ? c.readText().then((t) => { if (F !== f) return; if (!t.trim()) return bad(); f.text = t; f.err = ''; draw(); }, bad) : bad(); };
 typed.dime = () => draw();
 SH.dime = () => { const has = !!F.text.trim(); return { title: 'เพิ่มจาก Dime', rec: true,
-  body: `<ol class="how"><li>แคปหน้าจอ Activity ใน Dime</li><li>เปิดรูป แตะค้างที่ตัวหนังสือ แล้วคัดลอกทั้งหมด</li><li>กลับมาที่นี่แล้วกดวาง</li></ol><textarea class="in" data-f="text" aria-label="ข้อความจาก Dime" placeholder="ข้อความจาก Dime">${esc(F.text)}</textarea><p class="nt in0">${F.inboxId ? 'ถ้ารายการไหนไม่มีวันที่ พิมพ์เพิ่มได้ เช่น 22 Dec 2026' : 'วางทีเดียวหลายรายการได้ ถ้าซ้ำแอปจะข้ามให้เอง'}</p>`,
+  body: `<ol class="how"><li>แคปหน้าจอ Activity ใน Dime</li><li>เปิดรูป แตะค้างที่ตัวหนังสือ แล้วคัดลอกทั้งหมด</li><li>กลับมาที่นี่แล้วกดวาง</li></ol><textarea class="in" data-f="text" aria-label="ข้อความจาก Dime" placeholder="ข้อความจาก Dime">${esc(F.text)}</textarea><p class="nt in0">${F.inboxId ? 'ถ้ารายการไหนไม่มีวันที่ พิมพ์เพิ่มได้ เช่น 22 Dec 2026' : 'วางได้หลายรายการพร้อมกัน รายการซ้ำจะข้ามให้เอง'}</p>`,
   foot: `${errLine()}<div class="bs">${has ? `<button class="bt" data-a="paste:1" data-key="paste">วางใหม่</button>${wb('bt a', 'save:1', 'เพิ่มรายการ')}` : '<button class="bt a" data-a="paste:1" data-key="paste">วาง</button>'}</div>` }; };
 async function saveDime() {
   const f = F, r = await submit('ingest', { source: 'dime', manual: true, text: f.text, inboxId: f.inboxId }, 240e3); if (!r) return;
   ui.tab = 'home';
   // Some orders were left out: only their text stays here to be fixed. It also waits under อ่านไม่ออก if this is closed.
-  if (r.unread) { F = f; f.text = r.left; f.inboxId = r.leftId || f.inboxId; f.err = r.message + ' แก้ตรงนี้ได้เลย หรือไว้แก้ทีหลังในหน้ารับจ่ายก็ได้'; ui.sheet = 'dime'; }
+  if (r.unread) { F = f; f.text = r.left; f.inboxId = r.leftId || f.inboxId; f.err = r.message + ' แก้ตรงนี้ได้เลย หรือแก้ทีหลังในหน้ารับจ่าย'; ui.sheet = 'dime'; }
   say(r.message, r.undo); draw();
 }
 

@@ -71,12 +71,12 @@ function showSheet(name, title, html, rec) {
     sh = { ov: box.firstChild, el: box.lastChild };
   }
   const { el } = sh, h0 = el.offsetHeight, body = $('.in:not(.old)', el);
-  clearTimeout(sh.end); sh.name = name; el.classList.toggle('rec', !!rec); el.setAttribute('aria-label', title);
+  clearTimeout(sh.end); sh.name = name; el.classList.toggle('rec', !!rec); el.classList.toggle('calm', rec === 'calm'); el.setAttribute('aria-label', title);
   if (fresh) body.innerHTML = html;
   else if (other) {
     const old = body.cloneNode(true); old.classList.add('old'); old.inert = true; old.style.height = h0 + 'px'; old.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
     el.querySelectorAll('.old').forEach((e) => e.remove());
-    const sy = $('.bd', body)?.scrollTop || 0; body.innerHTML = html; el.append(old); $('.bd', old).scrollTop = sy; el.classList.remove('typing');
+    const sy = $('.bd', body)?.scrollTop || 0; body.innerHTML = html; el.append(old); $('.bd', old).scrollTop = sy; el.classList.remove('typing'); el.style.top = '';
     old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, fill: 'forwards' }).finished.then(() => old.remove(), () => {}); fade(body, 0, 150);
   } else morph(body, html);
   if (fresh) { slide(el.offsetHeight + 24, 0); if (still.matches) { el.style.transform = 'none'; el.style.opacity = 0; } el.offsetHeight; slide(0, 380); } else if (sh.out) { sh.out = false; slide(0, 380); }
@@ -183,11 +183,11 @@ document.addEventListener('click', (e) => { if (block) { block = false; e.stopPr
 /* The content of a sheet pulls it down when it is already at its top; the page pulls down to update. */
 let pull = null;
 const PULL = 64; // px until letting go updates
-function pulled(px, ms) { const a = $('#app'), p = $('#ptr'); a.style.transition = p.style.transition = ms ? `transform ${ms}ms ${EASE}, opacity ${ms}ms` : 'none'; a.style.transform = px ? `translateY(${px}px)` : ''; p.style.opacity = Math.max(0, Math.min(1, (px - 18) / 26)); p.style.setProperty('--p', Math.min(1, px / PULL)); }
+function pulled(px, ms) { const a = $('#app'), p = $('#ptr'); a.style.transition = p.style.transition = ms ? `transform ${ms}ms ${EASE}, opacity ${ms}ms` : 'none'; a.style.transform = px ? `translateY(${px}px)` : ''; p.style.opacity = Math.max(0, Math.min(1, (px - 18) / 26)); }
 document.addEventListener('touchstart', (e) => {
   pull = null; if (e.touches.length > 1) return; const t = e.touches[0], b = { x: t.clientX, y: t.clientY, trail: [] }, el = e.target;
   if (sh && !sh.out && el.closest('.bd,.ft') && !el.closest('textarea')) pull = { ...b, kind: 'body', bd: $('.in:not(.old) .bd', sh.el) };
-  else if (!sh && S && conn && scrollY <= 0 && !syncing && el.closest('#app') && !el.closest('.sg')) pull = { ...b, kind: 'page' };
+  else if (!sh && S && conn && scrollY <= 0 && el.closest('#app') && !el.closest('.sg')) pull = { ...b, kind: 'page' };
 }, { passive: true });
 document.addEventListener('touchmove', (e) => {
   const h = pull; if (!h) return; const t = e.touches[0], dx = t.clientX - h.x, dy = t.clientY - h.y;
@@ -200,19 +200,17 @@ document.addEventListener('touchmove', (e) => {
     h.on = true;
   }
   e.preventDefault(); if (Math.abs(dy) > 6) block = true; if (grip) { clearTimeout(grip.wait); grip = null; }
-  if (h.kind === 'body') dragSheet(h.drag, t.clientY, e.timeStamp); else { h.px = rubber(Math.max(0, dy), 180); pulled(h.px, 0); $('#ptr').className = h.px >= PULL ? 'ready' : ''; $('#ptr b').textContent = h.px >= PULL ? 'ปล่อยเพื่ออัปเดต' : ''; }
+  if (h.kind === 'body') dragSheet(h.drag, t.clientY, e.timeStamp); else { h.px = rubber(Math.max(0, dy), 180); pulled(h.px, 0); $('#ptr b').textContent = syncing ? 'กำลังอัปเดตอยู่' : h.px >= PULL ? 'ปล่อยเพื่ออัปเดต' : 'ดึงลงเพื่ออัปเดต'; }
 }, { passive: false });
-async function letGo(e) {
+function letGo(e) {
   const h = pull; pull = null; if (!h || !h.on) return; setTimeout(() => { block = false; }, 60);
   if (h.kind === 'body') { dropSheet(h.drag, e.changedTouches[0].clientY, e.timeStamp, e.type === 'touchcancel'); return; }
-  const p = $('#ptr'), text = $('#ptr b');
   if (h.px < PULL || e.type === 'touchcancel') { pulled(0, 260); return; }
-  p.className = 'busy'; text.textContent = ''; pulled(46, 260);
-  const bad = await sync('pull'); p.className = 'done'; text.textContent = bad ? 'อัปเดตไม่สำเร็จ' : 'อัปเดตแล้ว ' + bkk().slice(11, 16); fade(text);
-  setTimeout(() => { if (!pull) pulled(0, 300); }, 900);
+  // The page goes back at once; the ring beside the title tells the rest, and a line at the bottom what came.
+  pulled(0, 300); sync(true);
 }
 document.addEventListener('touchend', letGo); document.addEventListener('touchcancel', letGo);
 
 /* ---------- the compact bar once the big title has gone, so the phone's clock always has blue behind it ---------- */
-const barOn = () => $('#bar').classList.toggle('on', scrollY > 30 && !!S);
+const barOn = () => $('#bar').classList.toggle('on', scrollY > 6 && !!S);
 addEventListener('scroll', barOn, { passive: true });
