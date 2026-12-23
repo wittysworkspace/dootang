@@ -855,7 +855,7 @@ function checkHeadings(table, head) {
   if (gone.length) throw new Error('แท็บ ' + table + ' ใน Google Sheet ไม่มีหัวคอลัมน์ ' + gone.join(', ') + ' แก้ชื่อหัวคอลัมน์กลับก่อน แอปจึงจะบันทึกได้');
 }
 // Goes up with every update. The settings page shows it, and says when Google still runs an older one.
-const VERSION = 'beta 0.0.6';
+const VERSION = 'beta 0.0.7';
 // Notices of a bank that tell of no payment.
 const NOTICE = /terms\s*(?:and|&|\/)\s*conditions|ข้อกำหนด|เงื่อนไขการใช้|new functions|นโยบาย|privacy|ปิดปรับปรุง|ประกาศ|\(\s*fail(?:ure|ed)?\s*\)|unsuccessful|ไม่สำเร็จ|result of (?:updat|chang|regist|add|remov|cancel)\w*|e-?mail address|password|รหัสผ่าน/i;
 // Words that a slip or a payment screen of a bank has, and a poster or a price list has not.

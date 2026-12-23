@@ -30,6 +30,8 @@ const within = (r) => { const from = r === 'YTD' ? LAST.d.slice(0, 4) + '-01-01'
 let DRAWN = null; // what the line on screen was made of, for the finger
 const results = (R) => { let n = 0; return [0, ...R.map((d) => (n += d.pl))]; };
 const RANGES = [['1M', '1 เดือน', ' 1 เดือน'], ['3M', '3 เดือน', ' 3 เดือน'], ['YTD', 'ปีนี้', 'ปีนี้'], ['ALL', 'ทั้งหมด', 'ตั้งแต่เริ่ม']];
+/** In the first days of January the last result still belongs to the old year, and is called by it. */
+const rname = (k, i) => (k === 'YTD' && yearOf(LAST.d) ? 'ปี' + yearOf(LAST.d) : RANGES.find(([x]) => x === k)[i]);
 const earned = (R) => R.reduce((n, d) => n + d.pl, 0); // the daily results leave out money that was put in
 const CHART = 100, wide0 = () => width() - 32;
 /** Value first, then the day and the whole, the way Dime shows a portfolio. Under the finger: the same for that day. */
@@ -38,7 +40,7 @@ const hero = () => {
   return `<p>มูลค่าพอร์ต${x.d === S.live ? ' · ' + OPEN : ''}</p><strong ${end ? `data-n="${T.mv}" data-d="2"` : ''}>${cur(end ? T.mv : x.v, 0, 2)}</strong><div class="duo">${two(end && isNow() ? 'วันนี้' : wdm(x.d), x.pl, `${arr(x.pl)}${nf(x.pct, 2)}%`)}${end ? two('กำไร (ยังไม่ขาย)', T.pl, `${arr(T.pl)}${nf(T.plPct, 2)}%`) : `<div><span>เงินลงทุน</span><b>${cur(x.i, 0, 2)}</b><small>&nbsp;</small></div>`}</div>`;
 };
 /** The result of the whole range, or up to the day under the finger. */
-const reach = () => { const R = within(ui.r), at = ui.scrub, won = earned(at ? R.filter((d) => d.d <= at) : R); return `${won < 0 ? 'ขาดทุน' : 'กำไร'}${at ? 'ถึง ' + dm(at) : RANGES.find(([k]) => k === ui.r)[2]}<b class="${tone(won)}">${cur(won, 1)}</b>`; };
+const reach = () => { const R = within(ui.r), at = ui.scrub, won = earned(at ? R.filter((d) => d.d <= at) : R); return `${won < 0 ? 'ขาดทุน' : 'กำไร'}${at ? 'ถึง ' + dm(at) : rname(ui.r, 2)}<b class="${tone(won)}">${cur(won, 1)}</b>`; };
 const line = () => points(results(within(ui.r)), wide0() - GAP * 2, CHART, 21);
 function chart() {
   const R = within(ui.r), V = results(R), P = line(), hi = V.indexOf(Math.max(...V)), lo = V.indexOf(Math.min(...V)); DRAWN = { P, days: [D[D.indexOf(R[0]) - 1], ...R] };
@@ -96,7 +98,7 @@ function nextBuy() {
 /** A month without a purchase: one quiet row, so the calendar stays on the first screen. Both answers are in the sheet it opens. */
 function askRound() {
   const r = S.rounds[0]; if (!r) return '';
-  return `<button class="box r ask1" data-a="round:1"><span class="em" style="--h:#e6ecfb">🗓️</span><span><b>DCA เดือน${monthName(r.month)}แล้วหรือยัง</b><small>${r.sent ? `${dm(r.sent.at)} โอนไป Dime ${whole(r.sent.amount)}` : S.rounds.length > 1 ? `ยังไม่ระบุ ${S.rounds.length} เดือน` : 'ยังไม่มีรายการซื้อ'}</small></span><i class="go1">${IC.right}</i></button>`;
+  return `<button class="box r ask1" data-a="round:1"><span class="em" style="--h:#e6ecfb">🗓️</span><span><b>DCA เดือน${monthName(r.month)}${yearOf(r.month) ? ' ' : ''}แล้วหรือยัง</b><small>${r.sent ? `${dm(r.sent.at)} โอนไป Dime ${whole(r.sent.amount)}` : S.rounds.length > 1 ? `ยังไม่ระบุ ${S.rounds.length} เดือน` : 'ยังไม่มีรายการซื้อ'}</small></span><i class="go1">${IC.right}</i></button>`;
 }
 const openRound = (r, again) => { F = { kind: 'round', month: r.month, date: r.date, sent: r.sent, again, rows: r.rows.map((x) => ({ symbol: x.symbol, name: x.name, amt: String(x.amount), first: true })), sel: -1, err: '' }; ui.sheet = 'round'; };
 SH.round = () => {
@@ -117,7 +119,7 @@ async function nextRound(f, work) {
 const gainOf = (h) => `${arr(h.pl)}${nf(h.plPct, 2)}% (${sg(h.pl, 2)}${nf(h.pl, 2)})`;
 const WHAT = { 'THB=X': 'ค่าเงินบาท', SPY: 'ดัชนี S&P 500', QQQ: 'ดัชนี NASDAQ', 'ปฏิทิน': 'ปฏิทิน', 'อีเมล': 'อีเมล', 'เตือน DCA': 'ปฏิทิน', 'เตือนทวงเงิน': 'ปฏิทิน' };
 const troubles = () => [...new Set((S.refresh?.errors || []).map((e) => WHAT[e.symbol] || (e.symbol === 'ราคา' ? 'ราคา' : 'ราคา ' + nm(e.symbol))))];
-const failed = () => { const L = troubles(); return priceFail || L.length ? note(`อัปเดต${L.length ? esc(L.join(', ')) : 'ราคา'}ไม่สำเร็จ กำลังแสดงข้อมูลล่าสุดที่มี`, 'sync:1', syncing ? 'กำลังโหลด' : 'ลองใหม่', syncing) : ''; };
+const failed = () => { const L = troubles(); return priceFail || L.length ? note(`อัปเดต${!L.length ? 'ราคา' : L.length > 2 ? `ราคา ${L.length} รายการ` : esc(L.join(', ')).replace(/\w$/, '$& ')}ไม่สำเร็จ กำลังแสดงข้อมูลล่าสุดที่มี`, 'sync:1', syncing ? 'กำลังโหลด' : 'ลองใหม่', syncing) : ''; };
 /** The market was still open when these prices were read. */
 const OPEN = 'ตลาดเปิดอยู่';
 const estText = () => `NAV กองทุนล่าสุด ${dm(S.folio.navUntil)} หลังจากนั้นเป็นค่าประมาณ`;
@@ -130,7 +132,7 @@ V.home = () => {
   if (!LAST) return `${hd()}<section class="card"><div class="hero em0"><strong class="k">${S.trades.length ? 'ยังโหลดราคาไม่ได้' : 'ยังไม่มีรายการซื้อ'}</strong><p>${S.trades.length ? `มีรายการซื้อ ${S.trades.length} รายการ ลองอัปเดตราคาอีกครั้ง` : 'เพิ่มรายการจาก Dime แล้วจะเห็นกำไรรายวัน กราฟ และปฏิทิน'}</p></div>${S.trades.length ? `<button class="go" data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังอัปเดต' : 'อัปเดตราคา'}</button>` : '<button class="go" data-a="dime:1">เพิ่มจาก Dime</button>'}</section>`;
   const mv = [...H].sort((a, b) => Math.abs(LAST.by[b.symbol] || 0) - Math.abs(LAST.by[a.symbol] || 0));
   return `${hd()}
-  <section class="card" id="big"><div class="hero" data-v="${LAST.d}">${hero()}</div><div id="ch">${chart()}</div><div class="rg"><p data-v="${ui.r}">${reach()}</p><div class="sg">${RANGES.map(([k, n]) => `<button class="${ui.r === k ? 'on' : ''}" aria-pressed="${ui.r === k}" data-a="r:${k}">${n}</button>`).join('')}</div></div></section>
+  <section class="card" id="big"><div class="hero" data-v="${LAST.d}">${hero()}</div><div id="ch">${chart()}</div><div class="rg"><p data-v="${ui.r}">${reach()}</p><div class="sg">${RANGES.map(([k]) => `<button class="${ui.r === k ? 'on' : ''}" aria-pressed="${ui.r === k}" data-a="r:${k}">${rname(k, 1)}</button>`).join('')}</div></div></section>
   ${failed()}${askRound()}${cal()}
   ${mv.length ? sec('mv', `ขึ้นลง${isNow() ? 'วันนี้' : ' ' + wdm(LAST.d)}`) + `<div class="mv" data-k="mv">${mv.map((h) => { const v = LAST.by[h.symbol] || 0; return `<button data-a="asset:${esc(h.symbol)}" data-key="mv-${esc(h.symbol)}"><b>${esc(h.name)}</b><small>${whole(h.mv)}</small>${mini(S.spark[h.symbol], 84, 34, true)}<span class="chip ${tone(v)}">${arr(v)}${cur(v)}</span></button>`; }).join('')}</div>` : ''}
   ${nextBuy()}
