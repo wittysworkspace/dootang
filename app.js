@@ -243,7 +243,7 @@ const rowsAt = () => document.querySelectorAll('[data-k]').forEach((e) => { if (
 let opened = false;
 function unveil() {
   if (opened) return; opened = true; const e = $('#sp'); if (!e) return;
-  setTimeout(() => { e.classList.add('go'); document.documentElement.classList.remove('op'); wipe($('#ch svg'), 900, 120); setTimeout(() => e.remove(), 320); }, Math.max(0, (window.shown0 || 0) + (still.matches ? 300 : window.quick ? 640 : 820) - performance.now()));
+  setTimeout(() => { e.classList.add('go'); document.documentElement.classList.remove('op'); wipe($('#ch svg'), 900, 120); setTimeout(() => e.remove(), 320); }, Math.max(0, (window.shown0 || 0) + (still.matches ? 300 : (window.quick ? 640 : 820) + (window.was ? 140 : 0)) - performance.now()));
 }
 /* The three pages stay in place, ready, one beside the other; a tab only shows another one, where it was left. Building a page anew at every tap is what made
    the screen flash white. Each remembers what it was built from (`sig`), and is only built again when that changed. */
@@ -437,7 +437,7 @@ document.addEventListener('focusout', () => setTimeout(() => { if (!inForm()) ty
 /* ---------- start, called by the last file ---------- */
 function disconnect(why) {
   const url = why && conn ? conn.url : ''; if (why) stash(); else { Q = []; refused = []; drafts = {}; } front = stuck = null; conn = S = T = null; edits++; clearTimeout(again); clearTimeout(saving); busy = ''; offline = ''; syncing = priceFail = false; tries = {}; undo = null; $('#to')?.remove(); Object.keys(older).forEach((m) => delete older[m]); ui.sheet = ''; [...$('#app').children].forEach((x) => x.remove()); shown = ''; ui.tab = 'home'; F = { kind: 'setup', url: url === '/api' ? '' : url, token: '', err: why || '' };
-  try { Object.keys(localStorage).filter((k) => k.startsWith('dt.') && !(why && /^dt\.(queue|refused|drafts)$/.test(k))).forEach((k) => localStorage.removeItem(k)); } catch { /* nothing stored */ }
+  try { Object.keys(localStorage).filter((k) => k.startsWith('dt.') && k !== 'dt.pic' && !(why && /^dt\.(queue|refused|drafts)$/.test(k))).forEach((k) => localStorage.removeItem(k)); } catch { /* nothing stored */ }
 }
 /** The phone may end an app that was put aside. It comes back where it was, with a form that was being filled in. */
 const DRAFT = { recjob: 'job', recproj: 'proj', recmoney: 'money', dime: 'dime', lap: 'lap', pay: 'pay' };
