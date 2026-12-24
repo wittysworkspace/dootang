@@ -172,3 +172,4 @@ body::after { content: ""; position: fixed; z-index: 2; left: 0; right: 0; botto
 a.lk { display: inline-flex; align-items: center; justify-content: flex-end; text-decoration: none; }
 .ask1.sold { grid-template-columns: minmax(0, 1fr) auto; }
 .sh .jn { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; margin: 0 0 10px; min-height: 56px; } .bg2 { margin: 12px 0 4px; }
+.how.icon { margin-top: 10px; }

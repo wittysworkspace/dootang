@@ -243,7 +243,7 @@ const rowsAt = () => document.querySelectorAll('[data-k]').forEach((e) => { if (
 let opened = false;
 function unveil() {
   if (opened) return; opened = true; const e = $('#sp'); if (!e) return;
-  setTimeout(() => { e.classList.add('go'); document.documentElement.classList.remove('op'); wipe($('#ch svg'), 900, 120); setTimeout(() => e.remove(), 320); }, Math.max(0, (window.shown0 || 0) + (still.matches ? 300 : (window.quick ? 640 : 820) + (window.was ? 140 : 0)) - performance.now()));
+  setTimeout(() => { e.classList.add('bye'); document.documentElement.classList.remove('op'); wipe($('#ch svg'), 900, 120); setTimeout(() => e.remove(), 320); }, Math.max(0, (window.shown0 || 0) + (still.matches ? 300 : (window.quick ? 640 : 820) + (window.was ? 140 : 0)) - performance.now()));
 }
 /* The three pages stay in place, ready, one beside the other; a tab only shows another one, where it was left. Building a page anew at every tap is what made
    the screen flash white. Each remembers what it was built from (`sig`), and is only built again when that changed. */
