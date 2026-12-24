@@ -149,12 +149,12 @@ async function sync(force) {
       const parts = current(); later = parts ? 'mail' : '';
       if (old()) await pull('refresh', parts ? 120e3 : 240e3, parts ? { only: 'prices' } : {});
     }
-    offline = ''; stuck = null; priceFail = false; if (asked) { okUntil = Date.now() + 1500; setTimeout(draw, 1550); if (free()) say(brought(asked) || (asked.tab !== 'home' ? 'ไม่มีรายการใหม่' : S.market.open ? 'ราคายังเท่าเดิม' : 'ราคาล่าสุดแล้ว ตลาดปิดอยู่')); }
+    offline = ''; stuck = null; priceFail = false; if (asked) { okUntil = Date.now() + 1500; setTimeout(draw, 1550); if (free()) say(brought(asked) || (asked.tab !== 'home' ? 'ไม่มีรายการใหม่' : S.market.open ? 'ราคายังเท่าเดิม' : 'ราคาล่าสุดแล้ว ตลาดปิดอยู่'), null, 'ok news'); }
   } catch (e) { if (conn !== c) { draw(); return; } if (e.held) offline = ''; else if (S && e.said && inSheet(e.message)) stuck = { why: e.message, sheet: true }; else if (S && e.said) priceFail = true; else offline = e.message;
     // The line at the top of the page says it already; only over the settings it cannot be seen.
     if (asked && free() && (ui.sheet || !(offline || stuck))) oops(e.message); later = ''; }
   asked = null; syncing = false; draw();
-  if (later) try { const was = mark(); await pull('refresh', 240e3, { only: later }); const more = brought({ ...was, mv: undefined }); if (more && free()) say(more); draw(); } catch { /* the next time brings it */ }
+  if (later) try { const was = mark(); await pull('refresh', 240e3, { only: later }); const more = brought({ ...was, mv: undefined }); if (more && free()) say(more, null, 'ok news'); draw(); } catch { /* the next time brings it */ }
 }
 /** Saves one thing. `key` is the tapped button's data-a, so that button can show it is working. */
 async function write(key, action, data, ms) {
@@ -239,11 +239,11 @@ const inForm = () => !!document.activeElement?.matches('.sh :is(input:not(.hx), 
 /** Chips and days that scroll sideways start at the chosen one; after that they stay where the owner left them, unless another one is chosen that cannot be seen. */
 const rowsAt = () => document.querySelectorAll('[data-k]').forEach((e) => { if (!e.clientWidth) return; const o = e.querySelector('.on'), a = o?.dataset.a, was = e.on0; e.on0 = a; if (e.at && (a === was || !o || (o.offsetLeft >= e.scrollLeft && o.offsetLeft + o.offsetWidth <= e.scrollLeft + e.clientWidth))) return; e.at = true; if (o) e.scrollLeft = o.offsetLeft - e.clientWidth / 2 + o.offsetWidth / 2; });
 /** Brings the screen in line with S, F and ui. Only what differs is touched. */
-/** The opening picture goes when there is something to show. It stays long enough for the logo to finish its line. */
+/** The opening picture goes when there is something to show. It stays long enough for the logo to finish its line, counted from the moment it could be seen. */
 let opened = false;
 function unveil() {
   if (opened) return; opened = true; const e = $('#sp'); if (!e) return;
-  setTimeout(() => { e.classList.add('go'); document.documentElement.classList.remove('op'); wipe($('#ch svg'), 900, 120); setTimeout(() => e.remove(), 320); }, Math.max(0, (window.quick ? 0 : still.matches ? 300 : 760) - performance.now()));
+  setTimeout(() => { e.classList.add('go'); document.documentElement.classList.remove('op'); wipe($('#ch svg'), 900, 120); setTimeout(() => e.remove(), 320); }, Math.max(0, (window.shown0 || 0) + (still.matches ? 300 : window.quick ? 640 : 820) - performance.now()));
 }
 /* The three pages stay in place, ready, one beside the other; a tab only shows another one, where it was left. Building a page anew at every tap is what made
    the screen flash white. Each remembers what it was built from (`sig`), and is only built again when that changed. */
@@ -292,16 +292,16 @@ function drawSheet() {
   forms(); const s = ui.sheet && SH[ui.sheet](), loose = ui.loose; ui.loose = false; if (!s) { ui.sheet = ''; hideSheet(loose); return false; }
   const to = $('#to'), next = showSheet(s.as || ui.sheet, s.title, `<div class="gb"></div><header class="h">${s.left || '<span></span>'}<h2 class="${s.seg ? 'vh' : ''}">${esc(s.title)}</h2>${s.seg || ''}<button class="cl" data-a="close:1" aria-label="ปิด"><i>${IC.x}</i></button></header>${s.top ? `<div class="tp">${s.top}</div>` : ''}<div class="bd">${front && front.f === F && F.kept ? keptLine() : ''}${s.body}</div><div class="ft">${s.foot || ''}</div>`, s.rec, s.tall, deep(s) - deep0); deep0 = deep(s);
   // What was said belongs to the page before; only words of this very moment go along.
-  if (next && to && performance.now() - to.born > 300) to.remove();
+  if (next && to && (to.classList.contains('news') || performance.now() - to.born > 300)) to.remove();
   if (next) { settleUntil = Math.max(settleUntil, Date.now() + 500); $('.in:not(.old) .bd').scrollTop = 0; $('.in:not(.old) .cl').focus({ preventScroll: true }); }
   return true;
 }
 
 /* ---------- forms that were closed before they were saved ---------- */
 /** The sheets with something to fill in, and what in them is the owner's. */
-const FORMS = { recjob: 'job', close: 'job', recproj: 'proj', recmoney: 'money', lap: 'lap', pay: 'pay', rest: 'pay', dime: 'dime', plan: 'plan', round: 'round', settings: 'set' };
-const FIELDS = { job: 'name client type date paidAt st tax amt', proj: 'name client type unit tax amt done', money: 'dir cat name date amt', lap: 'dates amt', pay: 'off paidAt', dime: 'text', plan: 'budget day' };
-const FNAME = { job: 'งาน', proj: 'งานยาว', money: 'รายการ', lap: 'รอบงาน', pay: 'การรับเงิน', dime: 'รายการจาก Dime', plan: 'แผน DCA', round: 'รายการซื้อ' };
+const FORMS = { recjob: 'job', close: 'job', recproj: 'proj', join: 'proj', recmoney: 'money', lap: 'lap', pay: 'pay', rest: 'pay', dime: 'dime', plan: 'plan', round: 'round', settings: 'set' };
+const FIELDS = { job: 'name client type date paidAt st tax amt', proj: 'name client type unit tax amt done start jobs', money: 'dir cat name date amt', lap: 'dates amt', pay: 'off paidAt', dime: 'text', plan: 'budget more day' };
+const FNAME = { job: 'งาน', proj: 'โปรเจกต์', money: 'รายการ', lap: 'รอบงาน', pay: 'การรับเงิน', dime: 'รายการจาก Dime', plan: 'แผน DCA', round: 'รายการซื้อ' };
 const formSig = (f) => JSON.stringify(f.kind === 'round' ? f.rows.map((r) => r.amt) : [...FIELDS[f.kind].split(' ').map((k) => f[k]), ...(f.list || []).map((s) => f['t:' + s.symbol])]);
 /** One place for each thing: a new job, a new row, and every row that was opened. */
 const formKey = (f) => (f.inboxId ? 'in:' + f.inboxId : /^(job|proj)$/.test(f.kind) && !f.id ? 'work' : `${f.kind}:${f.id || f.proj || f.month || ''}`);
@@ -316,7 +316,9 @@ function stash() {
   const k = formKey(f); if (formSig(f) === f.base) { dropDraft(k); return false; }
   drafts[k] = { t: Date.now(), sheet: p.sheet, f }; must('drafts', drafts); return k;
 }
-function revive(d) { const f = d.f; if (f.kind === 'job') f.dated = blankJob({}).dated; f.err = ''; return f; }
+/** A form from an earlier version lacks what came later. */
+const whole1 = (f) => { if (f.kind === 'job') f.dated = blankJob({}).dated; if (f.kind === 'proj') { f.start = f.start || today(); f.jobs = f.jobs || []; } };
+function revive(d) { const f = d.f; whole1(f); f.err = ''; return f; }
 /** Before a sheet is drawn: the form that left the screen is kept, and one that was left before comes back. The plan, opened from another form, goes back to it. */
 function forms() {
   const on = !!F && FORMS[ui.sheet] === F.kind; if (front && (!on || front.f !== F)) { const f = front.f, over = on && F.back === f, k = over ? (front = null, false) : stash(); if (k && S) say(`${FNAME[f.kind].replace(/\w$/, '$& ')}ยังไม่ได้บันทึก`, null, 'ask', ['goon:' + k, 'ทำต่อ']); }
@@ -327,7 +329,7 @@ function forms() {
     if (d && (F.id || F.kind === 'plan') && d.f.base !== F.base) dropDraft(k);
     else if (d) { const old = F; F = revive(d); F.q0 = old.q0; if (old.old) F.old = old.old; if (old.back) Object.assign(F, { back: old.back, from: old.from, list: old.list }); F.kept = true; ui.sheet = d.sheet; }
   }
-  front = { f: F, sheet: ({ close: 'recjob', rest: 'pay' })[ui.sheet] || ui.sheet };
+  front = { f: F, sheet: ({ close: 'recjob', rest: 'pay', join: 'recproj' })[ui.sheet] || ui.sheet };
 }
 const keptLine = () => `<div class="kpt" data-key="kpt"><span>${F.id ? 'แก้ค้างไว้ ยังไม่ได้บันทึก' : 'ทำค้างไว้ ยังไม่ได้บันทึก'}</span><button class="lk" data-a="fresh:1">${F.id || F.kind === 'plan' ? 'ใช้ค่าเดิม' : 'เริ่มใหม่'}</button></div>`;
 act.goon = (k) => { const d = drafts[k]; $('#to')?.remove(); if (!d) return; F = revive(d); F.kept = false; ui.sheet = d.sheet; };
@@ -340,7 +342,7 @@ act.fresh = () => {
 const REDO = /^(job|money|proj)(Add|Save)$|^lapAdd$|^planSave$|^ingest$/;
 function wasFor({ q, row }) {
   const r = { ...row, ...q }, who = r.who || r.note || r.category || '', p = findP(q.proj);
-  return { job: `งาน ${r.title || ''}${r.amount ? ' ' + baht(+r.amount) : ''}`, money: `${who} ${r.amount ? baht(+r.amount) : ''}`, proj: `งานยาว ${r.title || ''}`, lapAdd: `เพิ่ม ${(q.dates || []).length} ${p ? p.unit + ' ' + p.title : 'รอบงาน'}`, lapPaid: 'รับเงินงานยาว', part: `รับเงินบางส่วน ${r.amount ? baht(+r.amount) : ''}`, planSave: 'แผน DCA', planBuy: 'ซื้อ DCA', planSkip: 'ไม่ได้ซื้อ DCA', ingest: 'รายการจาก Dime', sort: `ย้าย ${q.who} ไปหมวด${catN(q.category || '')}`, match: 'จับคู่เงินเข้ากับงาน', remove: 'ลบรายการ', restore: 'เลิกทำ', settingsSave: 'ตั้งค่า' }[(/^(job|money|proj)(Add|Save)$/.exec(q.action) || [])[1] || q.action] || 'รายการ';
+  return { job: `งาน ${r.title || ''}${r.amount ? ' ' + baht(+r.amount) : ''}`, money: `${who} ${r.amount ? baht(+r.amount) : ''}`, proj: `โปรเจกต์ ${r.title || ''}`, lapAdd: `เพิ่ม ${(q.dates || []).length} ${p ? p.unit + ' ' + p.title : 'รอบงาน'}`, lapPaid: 'รับเงินของโปรเจกต์', join: `เลือกงานเข้าโปรเจกต์ ${p ? p.title : ''}`, part: `รับเงินบางส่วน ${r.amount ? baht(+r.amount) : ''}`, planSave: 'แผน DCA', planBuy: 'ซื้อ DCA', planSkip: 'ไม่ได้ซื้อ DCA', ingest: 'รายการจาก Dime', sort: `ย้าย ${q.who} ไปหมวด${catN(q.category || '')}`, match: 'จับคู่เงินเข้ากับงาน', remove: 'ลบรายการ', restore: 'เลิกทำ', settingsSave: 'ตั้งค่า' }[(/^(job|money|proj)(Add|Save)$/.exec(q.action) || [])[1] || q.action] || 'รายการ';
 }
 SH.refused = () => (!refused.length ? null : { title: 'ที่บันทึกไม่ได้', body: `<p class="nt tip">Google ไม่รับรายการเหล่านี้ ข้อมูลยังอยู่ครบ แก้แล้วบันทึกใหม่ได้</p>${refused.map((x) => `<div class="box rf" data-key="rf-${esc(x.id)}"><b>${esc(wasFor(x))}</b><p>${esc(x.why)}</p><div class="bs"><button class="bt no" data-a="forget:${esc(x.id)}">ทิ้ง</button><button class="bt" data-a="redo:${esc(x.id)}">${x.ask ? 'เลือกอีกครั้ง' : REDO.test(x.q.action) ? 'เปิดแก้' : 'ลองอีกครั้ง'}</button></div></div>`).join('')}` });
 act.refused = () => { $('#to')?.remove(); ui.sheet = 'refused'; };
@@ -354,9 +356,9 @@ act.redo = (id) => {
   } else if (/^money/.test(q.action)) {
     const there = S.money.some((m) => m.id === q.id); if (there) act.money(q.id); else F = blankMoney(); F.base = formSig(F);
     Object.assign(F, { dir: r.direction || F.dir, cat: r.category || F.cat, name: r.who || r.note || '', date: q.date || (r.at || F.date).slice(0, 10), amt, pad: false }); ui.sheet = 'recmoney';
-  } else if (/^proj/.test(q.action)) { const there = findP(q.id); F = blankProj(there ? { id: q.id } : {}); F.base = ''; Object.assign(F, { name: r.title || '', client: r.client || '', type: r.kind || '', unit: ['คิว', 'เดือน', 'งวด'].includes(r.unit) ? r.unit : 'คิว', amt: r.rate ? String(r.rate) : '', tax: !!r.tax, done: !!r.done }); ui.sheet = 'recproj'; }
+  } else if (/^proj/.test(q.action)) { const there = findP(q.id); F = blankProj(there ? { id: q.id } : {}); F.base = ''; Object.assign(F, { name: r.title || '', client: r.client || '', type: r.kind || '', unit: ['คิว', 'เดือน', 'งวด'].includes(r.unit) ? r.unit : 'คิว', amt: r.rate ? String(r.rate) : '', tax: !!r.tax, done: !!r.done, start: r.start || (r.at || today()).slice(0, 10), jobs: q.add || [] }); ui.sheet = 'recproj'; }
   else if (q.action === 'lapAdd' && findP(q.proj)) { act.lap(q.proj); F.base = formSig(F); Object.assign(F, { dates: q.dates, amt }); }
-  else if (q.action === 'planSave') { act.plan(''); F.base = formSig(F); Object.assign(F, { budget: commas(q.budget), day: String(q.day) }); F.list.forEach((s) => { F['t:' + s.symbol] = q.targets[s.symbol] ? String(q.targets[s.symbol]) : ''; }); }
+  else if (q.action === 'planSave') { act.plan(''); F.base = formSig(F); Object.assign(F, { budget: commas(q.budget), more: q.more ? commas(q.more) : '', day: String(q.day) }); F.list.forEach((s) => { F['t:' + s.symbol] = q.targets[s.symbol] ? String(q.targets[s.symbol]) : ''; }); }
   else if (q.action === 'ingest') { act.dime(q.text || '', q.inboxId || 'x'); F.inboxId = ''; F.base = ''; }
   else { const { action, rid, t, n, want, ...data } = q; write('redo:' + id, action, data).then(({ r: ok, err }) => { if (ok) { act.forget(id); if (!refused.length) ui.sheet = ''; say(ok.message, ok.undo); } else oops(err); draw(); }); return; }
   F.redo = id;
@@ -383,7 +385,7 @@ function press1(b) {
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.sheet) { act.close(); draw(); } });
 // Text fields write into the form by name, without a redraw, so the keyboard stays up.
 document.addEventListener('input', (e) => { const k = e.target.dataset.f; if (k && F && e.target.type !== 'date') { F[k] = e.target.value; typed[F.kind]?.(k); } });
-document.addEventListener('change', (e) => { const k = e.target.dataset.d; if (k && F && e.target.value) { F[k] = e.target.max && e.target.value > e.target.max ? e.target.max : e.target.value; F.dated?.(); draw(); } });
+document.addEventListener('change', (e) => { const k = e.target.dataset.d; if (k && F && e.target.value) { F[k] = e.target.max && e.target.value > e.target.max ? e.target.max : e.target.value; if (k === 'start') F.startOwn = true; F.dated?.(); draw(); } });
 
 // iPhones show pressed states only on a page that listens for touches.
 document.addEventListener('touchstart', () => {}, { passive: true });
@@ -440,13 +442,13 @@ function disconnect(why) {
 /** The phone may end an app that was put aside. It comes back where it was, with a form that was being filled in. */
 const DRAFT = { recjob: 'job', recproj: 'proj', recmoney: 'money', dime: 'dime', lap: 'lap', pay: 'pay' };
 function keepView() {
-  if (!S || !conn) return; if (F?.kind === 'set' && ui.sheet === 'settings') ownNameNow(F); const sheet = ({ close: 'recjob', rest: 'pay' })[ui.sheet] || ui.sheet, form = F && DRAFT[sheet] === F.kind;
+  if (!S || !conn) return; if (F?.kind === 'set' && ui.sheet === 'settings') ownNameNow(F); const sheet = ({ close: 'recjob', rest: 'pay', join: 'recproj' })[ui.sheet] || ui.sheet, form = F && DRAFT[sheet] === F.kind;
   store.set('seen', Date.now()); store.set('view', { t: Date.now(), tab: ui.tab, y: at(), ...(form ? { sheet, F } : {}) });
 }
 /** Gives how far the page was scrolled. What is stored is taken away first, so that something wrong in it can spoil only one opening. */
 function lastView() {
   const w = store.get('view'); store.set('view', null); if (!w || !PAGES[w.tab]) return 0; const old = Date.now() - w.t, soon = old < 18e5; if (soon) ui.tab = w.tab;
-  if (w.F && DRAFT[w.sheet] === w.F.kind && old < 12 * 36e5) { F = w.F; ui.sheet = w.sheet; if (F.kind === 'job') F.dated = blankJob({}).dated; ui.tab = w.tab; try { SH[ui.sheet](); } catch { F = null; ui.sheet = ''; } }
+  if (w.F && DRAFT[w.sheet] === w.F.kind && old < 12 * 36e5) { F = w.F; ui.sheet = w.sheet; whole1(F); ui.tab = w.tab; try { SH[ui.sheet](); } catch { F = null; ui.sheet = ''; } }
   return soon ? w.y || 0 : 0;
 }
 function start() {

@@ -227,11 +227,11 @@ document.addEventListener('click', (e) => { if (block) { block = false; e.stopPr
 const bounce = window.asPhone || CSS.supports('-webkit-touch-callout', 'none');
 let pull = null;
 const PULL = 64; // px until letting go updates
-/** The logo's line is drawn in the space that opens above the title, and its dot appears when letting go is enough. */
+/** The logo's line is drawn in the space that opens under the title, from the first bit of way, and its dot appears when letting go is enough. While an update runs the line goes round. */
 function pulled(px, ms) {
-  const a = $('#app'), p = $('#ptr'), k = Math.max(0, Math.min(1, (px - 12) / (PULL - 12))); a.style.transition = p.style.transition = ms ? `transform ${ms}ms ${EASE}, opacity ${Math.min(ms, 160)}ms` : 'none';
-  if (!bounce) a.style.transform = px ? `translateY(${px}px)` : ''; p.style.transform = `translate(-50%, ${px / 2 - 15}px) scale(${.7 + .3 * k})`; p.style.opacity = Math.min(1, k * 1.6);
-  if (px) { $('#ptr .l').style.strokeDashoffset = 101 * (1 - k); p.classList.toggle('set', px >= PULL); }
+  const a = $('#app'), p = $('#ptr'), k = Math.max(0, Math.min(1, (px - 4) / (PULL - 4))); a.style.transition = p.style.transition = ms ? `transform ${ms}ms ${EASE}, opacity ${Math.min(ms, 160)}ms` : 'none';
+  if (!bounce) a.style.transform = px ? `translateY(${px}px)` : ''; p.style.transform = `translate(-50%, ${px / 2 - 13}px) scale(${Math.max(.4, Math.min(1, px / 38))})`; p.style.opacity = Math.max(0, Math.min(1, (px - 4) / 12));
+  if (px) { $('#ptr .l').style.strokeDashoffset = 101 * (1 - k); p.classList.toggle('set', px >= PULL); p.classList.toggle('run', syncing); }
 }
 document.addEventListener('touchstart', (e) => {
   pull = null; if (e.touches.length > 1) return; const t = e.touches[0], b = { x: t.clientX, y: t.clientY, trail: [] }, el = e.target;

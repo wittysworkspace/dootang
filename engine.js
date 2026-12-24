@@ -9,9 +9,9 @@ const ASSETS = {
   NVDA: { name: 'NVIDIA', kind: 'us', yahoo: 'NVDA' },
   SPCX: { name: 'SpaceX', kind: 'us', yahoo: 'SPCX' },
   // Fund NAVs are published days late. `proxy` fills the gap until the real NAV arrives.
-  'KKPUS500-UH-E': { name: 'S&P 500', kind: 'fund', cls: 'KKP US500-UH-E', proj: 'M0301_2567', proxy: 'SPY' },
-  'KKPUS500-UH': { name: 'S&P 500 (คลาสเดิม)', kind: 'fund', cls: 'KKP US500-UH', proj: 'M0301_2567', proxy: 'SPY' },
-  'KKPNDQ100-UH-E': { name: 'Nasdaq 100', kind: 'fund', cls: 'KKP NDQ100-UH-E', proj: 'M0690_2566', proxy: 'QQQ' }
+  'KKPUS500-UH-E': { name: 'S&P 500', kind: 'fund', cls: 'KKP US500-UH-E', proj: 'M0301_2567', proxy: 'SPY', min: 1000 },
+  'KKPUS500-UH': { name: 'S&P 500 (คลาสเดิม)', kind: 'fund', cls: 'KKP US500-UH', proj: 'M0301_2567', proxy: 'SPY', min: 1000 },
+  'KKPNDQ100-UH-E': { name: 'Nasdaq 100', kind: 'fund', cls: 'KKP NDQ100-UH-E', proj: 'M0690_2566', proxy: 'QQQ', min: 1000 }
 };
 const FX = 'THB=X';
 
@@ -246,15 +246,37 @@ function dueDay(plan, month) {
 /** The month a purchase counts for. A purchase recorded from the plan can land on the next month's first trading day. */
 const roundOf = (t) => t.round || t.at.slice(0, 7);
 
-/** Budget by target share in 50-baht steps; whatever is left over goes to the largest share, so the sum is the budget. */
+/** What a month may cost: the usual budget, or the larger one in a month the owner chose it for. */
+const budgetOf = (plan, month) => (plan.more > plan.budget && (plan.big || []).indexOf(month) >= 0 ? plan.more : plan.budget);
+/**
+ * Splits `budget` over `rows` by their `want`, in 50-baht steps (Dime's smallest order), and sets `exact` and `amount`. Gives what is left over.
+ * A fund that has a smallest order gets at least that or nothing: of all choices the one nearest to the plain split.
+ */
+function spread(budget, rows) {
+  const STEP = 50, L = rows.filter((r) => r.want > 0), sum = L.reduce((n, r) => n + r.want, 0), least = (r) => assetInfo(r.symbol).min || 0, F = L.filter(least);
+  rows.forEach((r) => { r.exact = sum && r.want > 0 ? budget * r.want / sum : 0; r.amount = 0; }); if (!sum || !(budget > 0)) return budget;
+  let best = null;
+  for (let bits = (1 << F.length) - 1; bits >= 0; bits--) {
+    const on = L.filter((r) => !least(r) || bits & (1 << F.indexOf(r))), a = new Map(), low = new Set(); if (!on.length) continue;
+    for (let again = true; again;) {
+      again = false; const free = on.filter((r) => !low.has(r)), rest = budget - on.filter((r) => low.has(r)).reduce((n, r) => n + least(r), 0), w = free.reduce((n, r) => n + r.want, 0);
+      on.forEach((r) => a.set(r, low.has(r) ? least(r) : rest * r.want / w));
+      free.forEach((r) => { if (least(r) && a.get(r) < least(r) - 1e-6) { low.add(r); again = true; } });
+    }
+    const got = on.reduce((n, r) => n + a.get(r), 0); if (got > budget + 1e-6 || on.some((r) => a.get(r) < 0)) continue;
+    const cost = L.reduce((n, r) => n + Math.abs((a.get(r) || 0) - r.exact), 0); if (!best || cost < best.cost - 1e-6) best = { a, cost };
+  }
+  const a = best ? best.a : new Map(L.map((r) => [r, r.exact])); // too small for any order that is allowed: the plain split says at least how much each would be
+  a.forEach((x, r) => { r.want1 = x; r.amount = Math.floor((x + 1e-6) / STEP) * STEP; });
+  let left = budget - L.reduce((n, r) => n + r.amount, 0);
+  Array.from(a.keys()).sort((x, y) => (y.want1 - y.amount) - (x.want1 - x.amount)).forEach((r) => { if (left >= STEP) { r.amount += STEP; left -= STEP; } });
+  L.forEach((r) => { delete r.want1; }); return left;
+}
+/** Budget by target share; whatever is left over goes to the largest share, so the sum is the budget. */
 function shareOut(plan) {
-  const syms = Object.keys(plan.targets).filter((s) => plan.targets[s] > 0), sum = syms.reduce((n, s) => n + plan.targets[s], 0) || 1;
-  const rows = syms.map((s) => { const exact = plan.budget * plan.targets[s] / sum; return { symbol: s, name: assetInfo(s).name, exact, amount: Math.floor(exact / 50) * 50 }; });
-  let left = plan.budget - rows.reduce((n, r) => n + r.amount, 0);
-  rows.slice().sort((a, b) => (b.exact - b.amount) - (a.exact - a.amount)).forEach((r) => { if (left >= 50) { r.amount += 50; left -= 50; } });
-  rows.sort((a, b) => b.exact - a.exact);
-  if (rows.length) rows[0].amount = round(rows[0].amount + left);
-  return rows.map((r) => ({ symbol: r.symbol, name: r.name, amount: r.amount }));
+  const rows = Object.keys(plan.targets).filter((s) => plan.targets[s] > 0).map((s) => ({ symbol: s, name: assetInfo(s).name, want: plan.targets[s] })), left = spread(plan.budget, rows);
+  rows.sort((a, b) => b.exact - a.exact); const top = rows.find((r) => r.amount) || rows[0]; if (top) top.amount = round(top.amount + left);
+  return rows.filter((r) => r.amount || !assetInfo(r.symbol).min).map((r) => ({ symbol: r.symbol, name: r.name, amount: r.amount }));
 }
 
 /**
@@ -301,7 +323,7 @@ function missedRounds(plan, trades, skips, today, currentRows, money, skipped) {
     if ((skips.indexOf(m) >= 0) !== !!skipped || (skipped ? date > today : date >= today)) continue;
     const fresh = m === now && currentRows.some((r) => r.amount > 0);
     // This month's amounts are the ones already shown under the plan; past months follow the target shares.
-    const rows = fresh ? currentRows.filter((r) => r.amount > 0).map((r) => ({ symbol: r.symbol, name: r.name, amount: r.amount })) : shareOut(plan);
+    const rows = fresh ? currentRows.filter((r) => r.amount > 0).map((r) => ({ symbol: r.symbol, name: r.name, amount: r.amount })) : shareOut({ budget: budgetOf(plan, m), targets: plan.targets });
     // The bank's total, in the same proportions.
     const paid = sent && shareOut({ budget: sent.amount, targets: rows.reduce((o, r) => { o[r.symbol] = r.amount; return o; }, {}) });
     out.push(sent ? { month: m, date: sent.at.slice(0, 10), sent: { at: sent.at, amount: sent.amount }, rows: paid } : { month: m, date, rows });
@@ -324,7 +346,6 @@ function pricePlan(t, prices, splits) {
 
 /** Split the monthly budget so the portfolio moves toward the owner's own target mix. Sells nothing. */
 function planDca(plan, holdings, trades, today, skips) {
-  const STEP = 50; // Dime's smallest order
   const month = today.slice(0, 7), map = roundMap(plan, trades), have = {};
   let boughtTotal = 0; map.forEach((m, t) => { have[m] = 1; if (m === month) boughtTotal += t.thb; });
   const after1 = (m) => addDays(m + '-28', 7).slice(0, 7);
@@ -337,20 +358,26 @@ function planDca(plan, holdings, trades, today, skips) {
   const sum = syms.reduce((n, s) => n + plan.targets[s], 0) || 1;
   const val = {}; holdings.forEach((h) => { val[h.symbol] = h.value; });
   const held = syms.reduce((n, s) => n + (val[s] || 0), 0);
-  const after = held + plan.budget;
+  const budget = budgetOf(plan, nextM), after = held + budget;
   const rows = syms.map((s) => {
     const target = plan.targets[s] / sum, now = held ? (val[s] || 0) / held : 0;
-    return { symbol: s, name: assetInfo(s).name, target: round(target * 100, 1), now: round(now * 100, 1), gap: Math.max(0, target * after - (val[s] || 0)), amount: 0 };
+    return { symbol: s, name: assetInfo(s).name, target: round(target * 100, 1), now: round(now * 100, 1), want: Math.max(0, target * after - (val[s] || 0)), amount: 0 };
   });
-  const gaps = rows.reduce((n, r) => n + r.gap, 0);
-  if (gaps > 0 && plan.budget > 0) {
-    rows.forEach((r) => { r.exact = plan.budget * r.gap / gaps; r.amount = Math.floor(r.exact / STEP) * STEP; });
-    let left = plan.budget - rows.reduce((n, r) => n + r.amount, 0);
-    rows.slice().sort((a, b) => (b.exact - b.amount) - (a.exact - a.amount)).forEach((r) => { if (left >= STEP && r.gap > 0) { r.amount += STEP; left -= STEP; } });
-  }
-  rows.forEach((r) => { delete r.gap; delete r.exact; });
+  spread(budget, rows); rows.forEach((r) => { delete r.want; delete r.exact; });
   rows.sort((a, b) => b.amount - a.amount || b.target - a.target);
-  return { next, inDays: daysBetween(today, next), budget: plan.budget, day: plan.day, fromHabit: !!plan.fromHabit, rows, boughtThisMonth: round(boughtTotal) };
+  return { next, inDays: daysBetween(today, next), budget, month: nextM, big: budget !== plan.budget, day: plan.day, fromHabit: !!plan.fromHabit, rows, boughtThisMonth: round(boughtTotal) };
+}
+
+/**
+ * What came in since the day of the last round, beside what usually came in between two rounds (up to six of them, from the first money on record).
+ * `usual` is null while there is no whole round to compare with. `lot`: clearly more than usual. The owner decides what to do with it.
+ */
+function roundIncome(plan, money, nextM, today) {
+  const back = (m, n) => { for (; n > 0; n--) m = addDays(m + '-01', -1).slice(0, 7); return m; }, all = money.filter((m) => !m.hidden).map((m) => m.at.slice(0, 10)).sort()[0], from = dueDay(plan, back(nextM, 1));
+  const sum = (a, b) => round(money.reduce((n, m) => (!m.hidden && m.direction === 'in' && (m.category === 'ค่างาน' || m.category === 'รายรับ') && m.at.slice(0, 10) >= a && m.at.slice(0, 10) < b ? n + m.amount : n), 0)), was = [];
+  for (let k = 1; k <= 6 && all; k++) { const a = dueDay(plan, back(nextM, k + 1)); if (a < all) break; was.push(sum(a, dueDay(plan, back(nextM, k)))); }
+  const now = sum(from, addDays(today, 1)), usual = round(was.reduce((n, x) => n + x, 0) / (was.length || 1)) || null; // nothing at all before is no measure
+  return { from, now, usual, lot: usual !== null && now > 0 && now >= usual * 1.25 };
 }
 
 /* ---------- Reading text: Dime, bank alerts, chat ---------- */
@@ -888,8 +915,8 @@ const isPart = (m, j, have) => isIncome(m) && !m.jobId && !m.noMatch && !j.hidde
 function matchJobs(money, jobs, book) {
   const out = [], all = book || money, index = bookOf(all);
   money.filter((m) => m.direction === 'in' && !m.jobId && !m.noMatch && m.category !== 'ย้ายเงินตัวเอง').forEach((m) => {
-    // Of a long job only the oldest unpaid round of that price is offered: the others look the same.
-    const old = (j) => j.proj && !j.paid && jobs.some((x) => x.proj === j.proj && x !== j && !x.paid && !x.hidden && x.amount === j.amount && (x.date < j.date || (x.date === j.date && x.id < j.id)));
+    // Of a project only the oldest unpaid round of that price is offered: the others look the same. Jobs with a name of their own do not.
+    const old = (j) => j.proj && !j.own && !j.paid && jobs.some((x) => x.proj === j.proj && !x.own && x !== j && !x.paid && !x.hidden && x.amount === j.amount && (x.date < j.date || (x.date === j.date && x.id < j.id)));
     const hits = jobsFor(m, jobs, all, index).filter((x) => !old(x.j))
       .map((x) => Object.assign(x, { score: (x.j.client && namesClient(m.who + ' ' + m.note, x.j.client) ? 0 : 100) + Math.min(99, Math.abs(daysBetween(x.j.date, m.at.slice(0, 10)))) }))
       .sort((a, b) => a.score - b.score).slice(0, 5);
@@ -913,7 +940,7 @@ function matchJobs(money, jobs, book) {
 function matchParts(money, jobs, book, matches) {
   const { have } = bookOf(book || money), known = {}; (matches || []).forEach((x) => { known[x.moneyId] = 1; });
   // Of a long job only the oldest unpaid round.
-  const open = jobs.filter((j) => !j.paid && !j.hidden && !(j.proj && jobs.some((x) => x.proj === j.proj && x !== j && !x.paid && !x.hidden && (x.date < j.date || (x.date === j.date && x.id < j.id)))));
+  const open = jobs.filter((j) => !j.paid && !j.hidden && !(j.proj && !j.own && jobs.some((x) => x.proj === j.proj && !x.own && x !== j && !x.paid && !x.hidden && (x.date < j.date || (x.date === j.date && x.id < j.id)))));
   return money.filter((m) => !known[m.id]).map((m) => {
     const gap = (j) => Math.abs(daysBetween(j.date, m.at.slice(0, 10))), hits = open.filter((j) => isPart(m, j, have[j.id])).sort((a, b) => gap(a) - gap(b)).slice(0, 5);
     return hits.length ? { moneyId: m.id, amount: m.amount, at: m.at, who: m.who, jobs: hits.map((j) => { const left = round(dueOf(j) - (have[j.id] || 0)); return { id: j.id, title: j.title, client: j.client, left, after: round(left - m.amount) }; }) } : null;
@@ -965,7 +992,7 @@ function yearBook(jobs, money, trades, sales) {
   return Object.keys(Y).sort().reverse().map((k) => { const y = neat(Y[k]); neat(y.other); neat(y.dividends); y.other.rows.sort((a, b) => (a.at < b.at ? 1 : -1)); y.clients = Object.keys(y.clients).map((c) => neat(y.clients[c])).sort((a, b) => b.price - a.price); return y; });
 }
 
-if (typeof module !== 'undefined') module.exports = { hasCode, stripRe, usMarket, ASSETS, FX, round, addDays, bkkDay, daysBetween, weekday, assetInfo, sessionDay, extendNav, buildPortfolio, habitPlan, planDca, dueDay, roundOf, missedRounds, roundMap, pricePlan, pays, parseDime, likeOrder, sameOrder, isSecret, safeText, moneyIn, isPerson, TO_PERSON, dueOf, guessCategory, parseBank, readBank, readMail, mailText, mailFacts, payLike, amountsIn, slipLike, parseSlip, thaiDate, findAmount, sureAmount, pieceOffers, UNITS, parseJob, parseSentence, namesClient, jobsFor, matchJobs, matchParts, isPart, isIncome, kept3, paidOff, yearBook, TH_MONTHS_FULL, JOB_WORDS };
+if (typeof module !== 'undefined') module.exports = { hasCode, stripRe, usMarket, ASSETS, FX, round, addDays, bkkDay, daysBetween, weekday, assetInfo, sessionDay, extendNav, buildPortfolio, habitPlan, budgetOf, spread, roundIncome, planDca, dueDay, roundOf, missedRounds, roundMap, pricePlan, pays, parseDime, likeOrder, sameOrder, isSecret, safeText, moneyIn, isPerson, TO_PERSON, dueOf, guessCategory, parseBank, readBank, readMail, mailText, mailFacts, payLike, amountsIn, slipLike, parseSlip, thaiDate, findAmount, sureAmount, pieceOffers, UNITS, parseJob, parseSentence, namesClient, jobsFor, matchJobs, matchParts, isPart, isIncome, kept3, paidOff, yearBook, TH_MONTHS_FULL, JOB_WORDS };
 
 
 /* App logic. Talks to the outside only through `io`, so Apps Script and the local server run the same code. */
@@ -974,7 +1001,7 @@ const TABLES = {
   trades: { id: 's', at: 's', symbol: 's', action: 's', qty: 'n', price: 'n', thb: 'n', ccy: 's', status: 's', source: 's', round: 's' },
   prices: { symbol: 's', day: 's', close: 'n' },
   money: { id: 's', at: 's', direction: 's', amount: 'n', who: 's', note: 's', category: 's', source: 's', jobId: 's', noMatch: 'b', hidden: 'b', ref: 's', seen: 's', loose: 'b', mail: 's' },
-  jobs: { id: 's', title: 's', client: 's', amount: 'n', date: 's', done: 's', paid: 'b', paidAt: 's', source: 's', srcId: 's', note: 's', edited: 'b', hidden: 'b', nudged: 'b', tax: 'b', kind: 's', proj: 's' }, // `kind`: the sort of work. `proj`: the long job this is one round of.
+  jobs: { id: 's', title: 's', client: 's', amount: 'n', date: 's', done: 's', paid: 'b', paidAt: 's', source: 's', srcId: 's', note: 's', edited: 'b', hidden: 'b', nudged: 'b', tax: 'b', kind: 's', proj: 's', own: 'b' }, // `kind`: the sort of work. `proj`: the project it is in. `own`: a job that was there before the project; it keeps its own name, where a round has the project's.
   // A long job: a film that takes a year. Its rounds (days, months or instalments) are rows of `jobs`, each with its own day, price and payment.
   projects: { id: 's', title: 's', client: 's', kind: 's', unit: 's', rate: 'n', tax: 'b', done: 'b', hidden: 'b', at: 's' }, // `tax`: the client keeps 3% back. `done`: '1', 'no', 'doing' or ''.
   // `skip`: looks like advertising; the day it was put aside. `mail`, here and in money: the id of the mail it came from, so that no mail is taken twice.
@@ -984,7 +1011,7 @@ const TABLES = {
   log: { rid: 's', body: 's', reply: 's' }
 };
 // Columns that came later. A sheet without them is an older one; any other missing column was renamed by hand.
-const LATER = ['round', 'seen', 'loose', 'nudged', 'hidden', 'skip', 'mail', 'tax', 'kind', 'proj'];
+const LATER = ['round', 'seen', 'loose', 'nudged', 'hidden', 'skip', 'mail', 'tax', 'kind', 'proj', 'own'];
 /** Refuses a table whose heading was changed, because reading and saving it would blank that column. */
 function checkHeadings(table, head) {
   const cols = Object.keys(TABLES[table]), odd = head.some((h) => h && cols.indexOf(h) < 0), gone = cols.filter((c) => head.indexOf(c) < 0 && ((odd && c !== 'loose') || LATER.indexOf(c) < 0));
@@ -1038,7 +1065,7 @@ function writeSheet(t, rows, was) {
   was.head = head; return [head].concat(v);
 }
 // Goes up with every update. The settings page shows it, and says when Google still runs an older one.
-const VERSION = 'beta 0.0.9';
+const VERSION = 'beta 0.0.10';
 // Notices of a bank that tell of no payment.
 const NOTICE = /terms\s*(?:and|&|\/)\s*conditions|ข้อกำหนด|เงื่อนไขการใช้|new functions|นโยบาย|privacy|ปิดปรับปรุง|ประกาศ|\(\s*fail(?:ure|ed)?\s*\)|unsuccessful|ไม่สำเร็จ|result of (?:updat|chang|regist|add|remov|cancel)\w*|e-?mail address|password|รหัสผ่าน/i;
 // Words that a slip or a payment screen of a bank has, and a poster or a price list has not.
@@ -1052,7 +1079,7 @@ const KNOWN = { bank: /@(?:[\w-]+\.)*kasikornbank\.com>?\s*$/i, dime: /@(?:[\w-]
 const AUTO = ['slip', 'bank', 'mail'];
 
 // Core is global in Apps Script and a module in Node.
-const CORE = typeof require === 'function' && typeof module !== 'undefined' ? require('./core.js') : { hasCode, usMarket, ASSETS, FX, round, addDays, bkkDay, daysBetween, weekday, assetInfo, buildPortfolio, sessionDay, habitPlan, planDca, missedRounds, roundMap, dueDay, pricePlan, pays, parseDime, likeOrder, sameOrder, stripRe, safeText, moneyIn, guessCategory, isPerson, TO_PERSON, dueOf, readBank, readMail, mailText, mailFacts, payLike, amountsIn, slipLike, parseSlip, thaiDate, sureAmount, pieceOffers, UNITS, parseJob, parseSentence, namesClient, jobsFor, matchJobs, matchParts, isPart, isIncome, kept3, paidOff, yearBook, TH_MONTHS_FULL, JOB_WORDS };
+const CORE = typeof require === 'function' && typeof module !== 'undefined' ? require('./core.js') : { hasCode, usMarket, ASSETS, FX, round, addDays, bkkDay, daysBetween, weekday, assetInfo, buildPortfolio, sessionDay, habitPlan, roundIncome, planDca, missedRounds, roundMap, dueDay, pricePlan, pays, parseDime, likeOrder, sameOrder, stripRe, safeText, moneyIn, guessCategory, isPerson, TO_PERSON, dueOf, readBank, readMail, mailText, mailFacts, payLike, amountsIn, slipLike, parseSlip, thaiDate, sureAmount, pieceOffers, UNITS, parseJob, parseSentence, namesClient, jobsFor, matchJobs, matchParts, isPart, isIncome, kept3, paidOff, yearBook, TH_MONTHS_FULL, JOB_WORDS };
 
 // The rows first, what remembers them last: a run that stops halfway is then repeated, not lost.
 const ORDER = ['trades', 'money', 'jobs', 'projects', 'inbox', 'prices', 'meta', 'log'];
@@ -1311,6 +1338,15 @@ function Service(io) {
   const triedOf = (jobId) => (cur ? rows('money').find((m) => !m.hidden && m.jobId === jobId && m.id.indexOf(cur + '-') === 0) : null);
   /** Each row once in an undo, as it was before the first change. */
   const keepIn = (undo, table, r) => { if (!undo.rows.some((x) => x.table === table && x.row.id === r.id)) undo.rows.push(keep(table, r)); };
+  /** Puts jobs into the project `id` or takes them out of it. Their name, client, price, tax and money stay as they are. Rounds belong to their project for good. */
+  function joinIn(id, add, out, undo) {
+    const n = { add: 0, out: 0 }, move = (l, to, k) => (l || []).forEach((x) => {
+      const j = rows('jobs').find((y) => y.id === x && !y.hidden); if (!j || (j.proj && !j.own) || (to ? j.proj === to : j.proj !== id)) return;
+      // Written out, so that an undo puts back a row that did not have these columns yet.
+      j.proj = j.proj || ''; j.own = !!j.own; keepIn(undo, 'jobs', j); j.proj = to; j.own = !!to; n[k]++;
+    });
+    move(out, '', 'out'); move(add, id, 'add'); if (n.add + n.out) save('jobs'); return n;
+  }
   /** The income written when a job was closed by hand, if this payment can only be that one. Otherwise the owner is asked. */
   function closedFor(m, when) {
     if (m.direction !== 'in') return null;
@@ -1489,7 +1525,7 @@ function Service(io) {
   function addJob(j, source, srcId) {
     // Its income may be stored already, when the last try stopped halfway: then it is that job.
     const half = srcId && j.paid && rows('money').find((m) => m.source === 'job' && m.jobId && !m.hidden && m.note === j.title && !rows('jobs').some((x) => x.id === m.jobId));
-    const row = { id: half ? half.jobId : uid(), title: j.title, client: j.client || '', amount: j.amount || 0, date: j.date || today(), done: j.done ? '1' : '', paid: false, paidAt: '', source, srcId: srcId || '', note: j.note || '', edited: false, hidden: false, nudged: false, tax: false, kind: '', proj: '' };
+    const row = { id: half ? half.jobId : uid(), title: j.title, client: j.client || '', amount: j.amount || 0, date: j.date || today(), done: j.done ? '1' : '', paid: false, paidAt: '', source, srcId: srcId || '', note: j.note || '', edited: false, hidden: false, nudged: false, tax: false, kind: '', proj: '', own: false };
     rows('jobs').push(row); if (j.paid) bornPaid(row); save('jobs');
     return row;
   }
@@ -1793,7 +1829,7 @@ function Service(io) {
     const matches = C.matchJobs(newestFirst(all), jobs, rows('money'));
     const rounds = (skipped) => C.missedRounds(p, trades, skips, day, dca.rows, rows('money'), skipped);
     return {
-      market: C.usMarket(io.now()), today: day, now: new Date(io.now()).toISOString(), folio, dca, plan: p, symbols: known.map((s) => ({ symbol: s, name: C.assetInfo(s).name })),
+      market: C.usMarket(io.now()), today: day, now: new Date(io.now()).toISOString(), folio, dca: Object.assign(dca, p.more ? { income: C.roundIncome(p, all, dca.month, day) } : {}), plan: p, symbols: known.map((s) => ({ symbol: s, name: C.assetInfo(s).name })),
       trades: trades.slice().sort((a, b) => (a.at < b.at ? 1 : -1)), jobs, projects: shown('projects'), money: newestFirst(all.filter((m) => m.at.slice(0, 7) >= moneyFrom)), moneyFrom, moneyFirst: first,
       // Income not yet tied to a job, of any age, to choose from when a job is closed.
       free: newestFirst(all.filter((m) => m.direction === 'in' && !m.jobId && m.category !== 'ย้ายเงินตัวเอง')).map((m) => ({ id: m.id, at: m.at, amount: m.amount, who: m.who || m.note })),
@@ -1809,7 +1845,7 @@ function Service(io) {
     if (s.dca.inDays < 0 || s.dca.inDays > 3 || meta('reminded', '') === s.dca.next) return;
     const buy = s.dca.rows.filter((r) => r.amount > 0);
     if (!buy.length) return;
-    tell.push({ mark: 'dca', day: s.dca.next, title: 'DCA ' + baht(s.dca.budget) + ': ' + buy.map((r) => r.symbol + ' ' + baht(r.amount)).join(', '), text: buy.map((r) => r.symbol + ' ' + baht(r.amount) + ' (ตอนนี้ ' + r.now + '% เป้า ' + r.target + '%)').join('\n') + '\n\nคำนวณจากสัดส่วนที่คุณตั้งไว้ใน DooTang' });
+    tell.push({ mark: 'dca', day: s.dca.next, title: 'DCA ' + baht(s.dca.budget) + ': ' + buy.map((r) => r.symbol + ' ' + baht(r.amount)).join(', '), text: buy.map((r) => r.symbol + ' ' + baht(r.amount) + ' (ตอนนี้ ' + r.now + '% เป้า ' + r.target + '%)').join('\n') + (s.dca.income && s.dca.income.lot && !s.dca.big ? '\n\nเงินเข้ารอบนี้ ' + baht(s.dca.income.now) + ' มากกว่าปกติ เลือกงบ ' + baht(s.plan.more) + ' ได้ในแอป' : '') + '\n\nคำนวณจากสัดส่วนที่คุณตั้งไว้ใน DooTang' });
     setMeta('reminded', s.dca.next);
   }
 
@@ -1819,7 +1855,7 @@ function Service(io) {
     const day = today(), morning = Number(stamp().slice(11, 13)) < 9 ? day : C.addDays(day, 1);
     rows('jobs').filter((j) => !j.hidden && !j.nudged && stateOf(j, day) === 'unpaid' && C.daysBetween(j.date, day) >= 30).forEach((j, i, l) => {
       // Of a long job the first round that is due speaks for the others.
-      if (j.proj && l.findIndex((x) => x.proj === j.proj) !== i) { j.nudged = true; save('jobs'); return; }
+      if (j.proj && !j.own && l.findIndex((x) => x.proj === j.proj && !x.own) !== i) { j.nudged = true; save('jobs'); return; }
       const who = j.client && j.title.indexOf(j.client) < 0 ? ' ' + j.client : '';
       tell.push({ mark: j.id, day: morning, title: 'ทวงเงิน: ' + j.title + who + (j.amount ? ' ' + baht(leftOf(j)) : ''), text: 'ค้างรับ ' + C.daysBetween(j.date, day) + ' วัน ถ้าได้เงินแล้ว กด “รับเงินแล้ว” ใน DooTang' });
       j.nudged = true; save('jobs');
@@ -1856,7 +1892,11 @@ function Service(io) {
     const budget = Number(a.budget), day = Number(a.day);
     if (!(budget > 0) || !isFinite(budget)) throw new Error('ใส่งบต่อเดือนก่อน');
     if (!(day >= 1 && day <= 31) || day % 1) throw new Error('วันซื้อต้องเป็น 1 ถึง 31');
-    return { budget, day, targets };
+    // A larger budget for months that bring in more. Which months those are is the owner's to say (planBig). A page that does not know of it changes nothing.
+    const was = meta('plan', null) || {}, more = a.more === undefined ? was.more || 0 : Number(a.more) || 0;
+    if (a.more !== undefined && more && !(more > budget && isFinite(more))) throw new Error('งบเดือนที่รายได้ดีต้องมากกว่างบปกติ');
+    if (budget < 1000 && Object.keys(targets).every((s) => C.assetInfo(s).min > budget)) throw new Error('กองทุน KKP ซื้อครั้งละไม่ต่ำกว่า ฿1,000');
+    return Object.assign({ budget, day, targets }, more > budget ? { more, big: was.big || [] } : {});
   }
 
   const monthOf = (v) => { if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(v))) throw new Error('ไม่รู้จักเดือนนี้'); return String(v); };
@@ -1907,14 +1947,22 @@ function Service(io) {
       const id = newId(a.id), old = rows('projects').find((x) => x.id === id), undo = old ? { rows: [keep('projects', old)] } : { added: { projects: [id] }, rows: [] };
       if (['คิว', 'เดือน', 'งวด'].indexOf(a.unit) < 0) throw new Error('เลือกก่อนว่าคิดเงินแบบไหน');
       const v = { title: titleOf(a.title), client: String(a.client || '').trim(), kind: String(a.kind || ''), unit: a.unit, rate: amountOf(a.rate, false), tax: !!a.tax, done: !!a.done, hidden: false };
+      // The day it began is the owner's to say; without one it is the day it was written down.
+      const start = a.start === undefined ? '' : dateOf(a.start); if (start && (old ? old.at.slice(0, 10) : today()) !== start) v.at = start + 'T00:00';
       if (old) Object.assign(old, v); else rows('projects').push(Object.assign({ id, at: stamp() }, v)); save('projects');
-      rows('jobs').filter((j) => j.proj === id && !j.hidden && !j.paid).forEach((j) => { undo.rows.push(keep('jobs', j)); Object.assign(j, { title: v.title, client: v.client, kind: v.kind, tax: v.tax }); save('jobs'); });
+      joinIn(id, a.add, [], undo);
+      rows('jobs').filter((j) => j.proj === id && !j.own && !j.hidden && !j.paid).forEach((j) => { undo.rows.push(keep('jobs', j)); Object.assign(j, { title: v.title, client: v.client, kind: v.kind, tax: v.tax }); save('jobs'); });
       return { message: old ? 'แก้ไขแล้ว' : 'เปิดโปรเจกต์แล้ว', undo };
+    },
+    /** Jobs that were there before go into a project (`add`) or leave it (`out`). */
+    join: (a) => {
+      const p = find('projects', a.proj), undo = { rows: [] }, n = joinIn(p.id, a.add, a.out, undo);
+      return { message: n.add ? 'เพิ่ม ' + n.add + ' งานเข้าโปรเจกต์แล้ว' : n.out ? 'เอาออกจากโปรเจกต์แล้ว ' + n.out + ' งาน' : 'บันทึกแล้ว', undo };
     },
     /** One round for each day tapped. A day that has come counts as worked, a later one becomes so by itself. */
     lapAdd: (a) => {
       const p = find('projects', a.proj), amount = amountOf(a.amount, false), dates = (a.dates || []).map(dateOf).filter((d, i, l) => l.indexOf(d) === i).sort(); if (!dates.length) throw new Error('เลือกวันก่อน');
-      const ids = dates.map((date) => { const id = uid(); rows('jobs').push({ id, title: p.title, client: p.client, amount, date, done: date <= today() ? '1' : '', paid: false, paidAt: '', source: 'hand', srcId: '', note: '', edited: true, hidden: false, nudged: false, tax: p.tax, kind: p.kind, proj: p.id }); return id; });
+      const ids = dates.map((date) => { const id = uid(); rows('jobs').push({ id, title: p.title, client: p.client, amount, date, done: date <= today() ? '1' : '', paid: false, paidAt: '', source: 'hand', srcId: '', note: '', edited: true, hidden: false, nudged: false, tax: p.tax, kind: p.kind, proj: p.id, own: false }); return id; });
       save('jobs'); return { message: 'เพิ่ม ' + dates.length + ' ' + p.unit + 'แล้ว', undo: { added: { jobs: ids }, rows: [] } };
     },
     /** Several rounds paid in one go: one income, or the payment `moneyId` that already came in. */
@@ -2030,6 +2078,12 @@ function Service(io) {
       save('money'); save('jobs'); return { message: whole ? 'รับเงินครบแล้ว' : partSaid(j, amount).trim(), undo };
     },
     /** "Bought as planned" for one month. The tap says it happened; price and units are worked out from that day. */
+    /** One month gets the larger budget, or the usual one again. */
+    planBig: (a) => {
+      const month = monthOf(a.month), was = meta('plan', null); if (!was || !(was.more > was.budget)) throw new Error('ใส่งบเดือนที่รายได้ดีในแผนก่อน');
+      const big = (was.big || []).filter((m) => m !== month).concat(a.on ? month : []).sort().slice(-24); setMeta('plan', Object.assign({}, was, { big }));
+      return { message: 'งบเดือน' + monthText(month) + ' ' + baht(a.on ? was.more : was.budget), undo: { meta: { plan: was } } };
+    },
     planBuy: (a) => {
       const day = today(), p = plan(), month = monthOf(a.month), due = C.dueDay(p, month), at = a.date ? dateOf(a.date) : due, skips = meta('skips', []);
       if (due > day || at > day) throw new Error('ยังไม่ถึงวันซื้อของเดือนนี้');
@@ -2084,8 +2138,8 @@ function Service(io) {
       // A fund switch is two rows; half of one would invent money.
       if (a.table === 'trades') hit.filter((r) => /^switch/.test(r.action)).forEach((r) => rows('trades').forEach((x) => { if (/^switch/.test(x.action) && x.at === r.at && hit.indexOf(x) < 0) hit.push(x); }));
       hit.forEach((r) => undo.rows.push(keep(a.table, r)));
-      // A long job leaves with its rounds, and their income with them.
-      if (a.table === 'projects') { rows('jobs').filter((j) => !j.hidden && hit.some((p) => p.id === j.proj)).forEach((j) => { undo.rows.push(keep('jobs', j)); j.hidden = true; settle(j, j, undo); }); save('jobs'); }
+      // A project leaves with its rounds, and their income with them. Jobs that were there before it stay.
+      if (a.table === 'projects') { hit.forEach((p) => joinIn(p.id, [], rows('jobs').filter((j) => j.proj === p.id && j.own).map((j) => j.id), undo)); rows('jobs').filter((j) => !j.hidden && hit.some((p) => p.id === j.proj)).forEach((j) => { undo.rows.push(keep('jobs', j)); j.hidden = true; settle(j, j, undo); }); save('jobs'); }
       // Hidden, not erased: a synced event does not come straight back. Only trades leave for good.
       if (a.table === 'trades') cache.trades = rows('trades').filter((r) => hit.indexOf(r) < 0); else hit.forEach((r) => { const had = a.table === 'money' && r.jobId ? partOf({ id: r.jobId }) : 0; r.hidden = true; if (a.table === 'money') refit(r, had, undo); if (a.table === 'jobs') settle(r, r, undo); });
       save(a.table); return { message: a.table === 'inbox' ? 'ลบแล้ว' : 'ลบแล้ว', undo };
@@ -2144,12 +2198,15 @@ function Service(io) {
         if (!meta('heard', {}).photos && (rows('money').some((m) => m.source === 'slip') || rows('trades').some((t) => t.source === 'dime'))) hear('photos');
         setMeta('tidied', VERSION);
       });
+      // Budgets the owner gave outside of the app: set once each, and the owner's to change after that. The day and the shares stay.
+      const r = s && s.rule, p0 = r && meta('ruled', '') !== r.id && plan();
+      if (p0 && p0.budget > 0 && !lost('trades', 'id').length) together(() => { setMeta('plan', { budget: r.budget, day: p0.day, targets: p0.targets, more: r.more, big: p0.big || [] }); setMeta('ruled', r.id); });
       if (!s || !s.v || meta('caught', 0) === s.v || lost('trades', 'id').length) return;
       together(() => {
         const used = [], have = rows('trades').slice();
         (s.trades || []).forEach((t) => { const same = have.find((x) => used.indexOf(x) < 0 && C.likeOrder(x, t)); if (same) { used.push(same); return; } rows('trades').push(Object.assign({ round: '' }, t)); save('trades'); });
         // Shares the owner decided on; the monthly amount and the day stay as they are.
-        const p = plan(); if (s.targets && p && p.budget > 0) setMeta('plan', { budget: p.budget, day: p.day, targets: s.targets });
+        const p = plan(); if (s.targets && p && p.budget > 0) setMeta('plan', Object.assign({ budget: p.budget, day: p.day, targets: s.targets }, p.more ? { more: p.more, big: p.big } : {}));
         const rules = meta('rules', {});
         rows('money').filter((m) => m.direction === 'out' && m.category === 'อื่นๆ' && seenBy(m).length && !rules[(m.who || m.note).trim()]).forEach((m) => { const c = categoryOf(m); if (c !== m.category) { m.category = c; save('money'); } });
         shown('inbox').filter((x) => (x.source === 'slip' && !BANKISH.test(x.text)) || (x.source === 'mail' && NOTICE.test(x.text.split('\n')[0]))).forEach((x) => { x.hidden = true; save('inbox'); });

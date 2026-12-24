@@ -93,9 +93,16 @@ function cal() {
 const buys = () => S.dca.rows.filter((r) => r.amount);
 const buyRow = (r) => `<div class="r">${logo(r.symbol, r.name)}<span><b>${esc(r.name)}</b><small>ตอนนี้ ${nf(r.now)}% เป้า ${nf(r.target)}%</small></span><b>${cur(r.amount)}</b></div>`;
 const inDays = () => { const n = days(S.dca.next, bkk()); return n > 0 ? `อีก ${n} วัน` : 'วันนี้'; };
+/** More came in than usual, and the plan has a larger budget for such months: said once, on the row that leads there. */
+const couldMore = () => can('planBig') && S.plan.more > S.plan.budget && S.dca.income?.lot && !S.dca.big;
+/** The usual budget or the larger one, for this round only, with what came in beside it. */
+function bigger() {
+  const P = S.plan, I = S.dca.income; if (!can('planBig') || !(P.more > P.budget) || !I) return ''; const b = (on, n, w) => `<button class="${S.dca.big === on ? 'on' : ''}" aria-pressed="${S.dca.big === on}" data-a="big:${on ? 1 : 0}">${w} ${whole(n)}</button>`;
+  return `<div class="sg bg2">${b(false, P.budget, 'ปกติ')}${b(true, P.more, 'รายได้ดี')}</div><p class="nt in0">เงินเข้าตั้งแต่ ${dm(I.from)} ${whole(I.now)}${I.usual === null ? '' : ` ปกติรอบละ ${whole(I.usual)}`}</p>`;
+}
 function nextBuy() {
   const L = buys(), n = L.length - 3; if (!L.length) return sec('buy', 'DCA รอบถัดไป') + note('ยังไม่ได้ตั้งแผน DCA', 'plan:1', 'ตั้งแผน');
-  return sec('buy', 'DCA รอบถัดไป', `<span>${inDays()}</span>`) + `<div class="box"><button class="r top" data-a="dca:1"><span><b>${full(S.dca.next)}</b><small>${S.plan.fromHabit ? 'คิดจากที่ซื้อประจำ' : `แบ่งซื้อ ${L.length} รายการ`}</small></span><b>${cur(S.dca.budget)}</b></button>${L.slice(0, 3).map(buyRow).join('')}<button class="more" data-a="dca:1">${n > 0 ? `อีก ${n} รายการ` : 'ดูรายละเอียด'}${IC.right}</button></div>`;
+  return sec('buy', 'DCA รอบถัดไป', `<span>${inDays()}</span>`) + `<div class="box"><button class="r top" data-a="dca:1"><span><b>${full(S.dca.next)}</b><small>${S.plan.fromHabit ? 'คิดจากที่ซื้อประจำ' : couldMore() ? `<span class="go2">เงินเข้ามากกว่าปกติ เพิ่มเป็น ${whole(S.plan.more)} ได้</span>` : `แบ่งซื้อ ${L.length} รายการ`}</small></span><b>${cur(S.dca.budget)}</b></button>${L.slice(0, 3).map(buyRow).join('')}<button class="more" data-a="dca:1">${n > 0 ? `อีก ${n} รายการ` : 'ดูรายละเอียด'}${IC.right}</button></div>`;
 }
 /** A month without a purchase: one quiet row, so the calendar stays on the first screen. Both answers are in the sheet it opens. */
 function askRound() {
@@ -157,7 +164,7 @@ SH.day = () => {
     foot: `<div class="bs"><button class="bt" data-key="d-1" ${D[i - 1] ? `data-a="day:${D[i - 1].d}"` : 'disabled'}>วันก่อนหน้า</button><button class="bt" data-key="d1" ${D[i + 1] ? `data-a="day:${D[i + 1].d}"` : 'disabled'}>วันถัดไป</button></div>` };
 };
 SH.dca = () => ({ title: 'DCA รอบถัดไป', left: '<button class="lk" data-a="plan:dca">แก้แผน</button>',
-  body: `${sum(S.dca.budget, 0, `${full(S.dca.next)} ${inDays()}`)}<div class="box">${buys().map(buyRow).join('')}</div><p class="nt in0">${S.plan.fromHabit ? 'แผนนี้คิดจากที่ซื้อประจำ กด "ใช้แผนนี้" เพื่อยืนยัน หรือแก้เองได้ ' : ''}แบ่งเงินให้สัดส่วนเข้าใกล้เป้าหมาย ไม่ใช่คำแนะนำการลงทุน</p>${S.skipped.length ? `<h3>เดือนที่ไม่ได้ซื้อ</h3><div class="box tr">${S.skipped.map((r) => `<div class="r"><span><b>${monthName(r.month)}</b>${r.sent ? `<small>${dm(r.sent.at)} โอนไป Dime ${baht(r.sent.amount)}</small>` : ''}</span><button class="lk" data-a="reask:${r.month}">แก้ไข</button></div>`).join('')}</div>` : ''}`,
+  body: `${sum(S.dca.budget, 0, `${full(S.dca.next)} ${inDays()}`)}${bigger()}<div class="box">${buys().map(buyRow).join('')}</div><p class="nt in0">${S.plan.fromHabit ? 'แผนนี้คิดจากที่ซื้อประจำ กด "ใช้แผนนี้" เพื่อยืนยัน หรือแก้เองได้ ' : ''}แบ่งเงินให้สัดส่วนเข้าใกล้เป้าหมาย${S.dca.rows.some((r) => /^KKP/.test(r.symbol)) ? ' กองทุน KKP ที่ได้ส่วนแบ่งไม่ถึง ฿1,000 จะปรับเป็น ฿1,000 หรือข้ามรอบนี้' : ''} ไม่ใช่คำแนะนำการลงทุน</p>${S.skipped.length ? `<h3>เดือนที่ไม่ได้ซื้อ</h3><div class="box tr">${S.skipped.map((r) => `<div class="r"><span><b>${monthName(r.month)}</b>${r.sent ? `<small>${dm(r.sent.at)} โอนไป Dime ${baht(r.sent.amount)}</small>` : ''}</span><button class="lk" data-a="reask:${r.month}">แก้ไข</button></div>`).join('')}</div>` : ''}`,
   foot: S.plan.fromHabit || days(S.dca.next, bkk()) <= 0 ? `<div class="bs">${S.plan.fromHabit ? wb(days(S.dca.next, bkk()) <= 0 ? 'bt' : 'bt a', 'okplan:1', 'ใช้แผนนี้') : ''}${days(S.dca.next, bkk()) <= 0 ? '<button class="bt a" data-a="round:now">ซื้อแล้ว</button>' : ''}</div>` : '' });
 const DID = { buy: 'ซื้อ', sell: 'ขาย', dividend: 'ปันผล', switchIn: 'สับเปลี่ยนเข้า', switchOut: 'สับเปลี่ยนออก' };
 const did = (t) => (t.action === 'dividend' && t.thb < 0 ? 'ภาษีปันผล' : DID[t.action] || '');
@@ -187,6 +194,7 @@ Object.assign(act, {
   day: (v) => { ui.sheet = 'day'; ui.id = v; ui.v = 'm'; goMonth(v.slice(0, 7)); }, dca: () => { ui.sheet = 'dca'; }, asset: (v) => { ui.sheet = 'asset'; if (ui.id !== v) ui.all = false; ui.id = v; }, trade: (id) => { ui.sheet = 'trade'; ui.tid = id; }, sold: () => { ui.sheet = 'sold'; }, alltrades: () => { ui.all = true; },
   round: (v) => openRound(v === 'now' ? { month: S.dca.next.slice(0, 7), date: S.dca.next, rows: buys() } : S.rounds[0]),
   reask: (m) => { const r = S.skipped.find((x) => x.month === m); if (r) openRound(r, true); },
+  big: async (v) => { if (S.dca.big === !!+v) return; const { err, gone } = await write('big:' + v, 'planBig', { month: S.dca.month, on: !!+v, rid: newId() }); if (err && !gone) oops(err); draw(); }, // the figures on the sheet change at once and say it
   okplan: () => { const { budget, day, targets } = S.plan; tap('okplan:1', 'planSave', { budget, day, targets }); },
   pickrow: (i) => { F.sel = F.sel === +i ? -1 : +i; },
   skip: (m) => { if (ui.sheet === 'round') nextRound(F, submit('planSkip', { month: m }, 45e3, 'skip:' + m)); else tap('skip:' + m, 'planSkip', { month: m }); },
