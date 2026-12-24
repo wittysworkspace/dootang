@@ -173,3 +173,4 @@ a.lk { display: inline-flex; align-items: center; justify-content: flex-end; tex
 .ask1.sold { grid-template-columns: minmax(0, 1fr) auto; }
 .sh .jn { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; margin: 0 0 10px; min-height: 56px; } .bg2 { margin: 12px 0 4px; }
 .how.icon { margin-top: 10px; }
+.how.big { padding: 12px 0 8px 22px; font-size: 16px; color: var(--ink); } .how.big li { padding: 6px 0; } .su > p.or { text-align: center; margin-top: 16px; }
