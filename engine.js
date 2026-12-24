@@ -26,16 +26,19 @@ function assetInfo(symbol) {
   return ASSETS[symbol] || { name: symbol, kind: 'us', yahoo: symbol };
 }
 
-/** The market session a trade belongs to. US orders made after midnight in Thailand belong to the previous US day. */
+/**
+ * The market session a trade belongs to. US orders made after midnight in Thailand belong to the previous US day.
+ * An order with a time waits for the next session: from a weekend for Monday, and a fund order after the cut-off (from 16:00) for the next day's NAV.
+ * Rows with a day only, dividends, and purchases from the plan (their time is made up) go back to the last session.
+ */
 function sessionDay(trade) {
   let day = trade.at.slice(0, 10);
-  if (assetInfo(trade.symbol).kind === 'us' && trade.at.length > 10) {
-    const hour = Number(trade.at.slice(11, 13));
-    if (hour < 12) day = addDays(day, -1);
-  }
-  while (weekday(day) === 0 || weekday(day) === 6) day = addDays(day, -1);
+  const us = assetInfo(trade.symbol).kind === 'us', hour = trade.at.length > 10 ? Number(trade.at.slice(11, 13)) : -1, order = isOrder(trade);
+  if (us && hour >= 0 && hour < (order ? 5 : 12)) day = addDays(day, -1); else if (!us && order && hour >= 16) day = addDays(day, 1);
+  while (weekday(day) === 0 || weekday(day) === 6) day = addDays(day, order ? 1 : -1);
   return day;
 }
+const isOrder = (t) => t.at.length > 10 && t.action !== 'dividend' && t.source !== 'plan';
 
 /** Forward-filled lookup over {day: value}. Days passed in must be ascending. */
 function filler(series) {
@@ -74,10 +77,15 @@ const isDone = (t) => !t.status || t.status === 'done';
  * Day result = change in value - money added that day, so topping up never looks like profit.
  */
 function buildPortfolio(trades, prices, splits) {
+  // On a Thai holiday a fund has no NAV: its order is carried out at the next one.
+  const dayOf = (t) => { const day = sessionDay(t); return (assetInfo(t.symbol).kind === 'fund' && isOrder(t) && /^(?:buy|sell)$/.test(t.action) && Object.keys(prices[t.symbol] || {}).filter((d) => d >= day && d <= addDays(day, 7)).sort()[0]) || day; };
+  // Within a day by time, because Dime lists the newest first. Without a time, or at the same minute, buying comes before selling.
+  const turn = (t) => { const buy = /^(?:buy|switchIn)$/.test(t.action); return (t.at.length > 10 ? t.at : t.at + (buy ? 'T00:00' : 'T99:99')) + (buy ? 0 : 1); };
   // Past prices are already restated for later splits, so units bought before a split are restated the same way.
-  const rawQty = (t) => t.raw, list = trades.filter(isDone).map((t) => { const day = sessionDay(t); return Object.assign({}, t, { day, raw: t.qty, qty: t.qty * splitFactor(splits, t.symbol, day) }); })
-    .sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
-  if (!list.length) return { days: [], holdings: [], total: null, navUntil: null };
+  const rawQty = (t) => t.raw, list = trades.filter(isDone).map((t) => { const day = dayOf(t); return Object.assign({}, t, { day, raw: t.qty, qty: t.qty * splitFactor(splits, t.symbol, day) }); })
+    .sort((a, b) => { const x = a.day + turn(a), y = b.day + turn(b); return x < y ? -1 : x > y ? 1 : 0; });
+  const none = { days: [], holdings: [], sold: [], sales: [], pending: [], total: null, navUntil: null };
+  if (!list.length) return none;
 
   const fx = prices[FX] || {};
   const symbols = Array.from(new Set(list.map((t) => t.symbol)));
@@ -89,8 +97,7 @@ function buildPortfolio(trades, prices, splits) {
     Object.keys(prices[s] || {}).forEach((d) => { if (d >= first) sessionSet[d] = 1; });
   });
   const days = Object.keys(sessionSet).sort();
-  if (!days.length) return { days: [], holdings: [], total: null, navUntil: null };
-  const lastDay = days[days.length - 1];
+  const lastDay = days[days.length - 1] || '';
 
   let navUntil = null;
   const look = {}, realUntil = {};
@@ -108,7 +115,7 @@ function buildPortfolio(trades, prices, splits) {
   symbols.forEach((s) => { pos[s] = { qty: 0, basis: 0, cost: 0, last: 0, lastPrice: null, income: 0, realized: 0, buys: 0 }; });
 
   let i = 0, invested = 0, profit = 0;
-  const out = [];
+  const out = [], sales = [];
   days.forEach((day) => {
     const flow = {}, income = {};
     while (i < list.length && list[i].day <= day) {
@@ -116,6 +123,8 @@ function buildPortfolio(trades, prices, splits) {
       if (t.action === 'buy') { p.qty += t.qty; p.basis += assetInfo(t.symbol).kind !== 'us' ? t.thb : t.price ? t.price * rawQty(t) : t.thb / ((fxLook(day) || {}).value || 1); p.cost += t.thb; p.buys++; invested += t.thb; flow[t.symbol] = (flow[t.symbol] || 0) + t.thb; }
       else if (t.action === 'sell') {
         const part = p.qty ? Math.min(1, t.qty / p.qty) : 0;
+        // `short`: more was sold than is on record as bought, so the profit is too high.
+        sales.push(Object.assign({ id: t.id, at: t.at, symbol: t.symbol, qty: t.raw, thb: t.thb, cost: round(p.cost * part), gain: round(t.thb - p.cost * part) }, t.qty > p.qty * 1.001 + 1e-6 ? { short: true } : {}));
         p.realized += t.thb - p.cost * part; invested -= p.cost * part; p.cost *= 1 - part; p.basis *= 1 - part; p.qty *= 1 - part;
         flow[t.symbol] = (flow[t.symbol] || 0) - t.thb;
       } else if (t.action === 'dividend') { p.income += t.thb; income[t.symbol] = (income[t.symbol] || 0) + t.thb; }
@@ -137,7 +146,8 @@ function buildPortfolio(trades, prices, splits) {
     const by = {};
     symbols.forEach((s) => {
       const p = pos[s];
-      if (p.qty < 1e-9 && !p.last) return;
+      // Bought and sold on one day, or a dividend after the sale: nothing is held, but the money counts.
+      if (p.qty < 1e-9 && !p.last && !flow[s] && !income[s]) return;
       const a = assetInfo(s), q = look[s](day);
       // No price yet: hold at cost instead of inventing a gain.
       const v = p.qty < 1e-9 ? 0 : q ? p.qty * q.value * (a.kind === 'us' ? rate : 1) : p.cost;
@@ -153,24 +163,46 @@ function buildPortfolio(trades, prices, splits) {
     out.push({ d: day, v: round(value), i: round(invested), pl: round(pl), pct: base > 0 ? round(pl / base * 100) : 0, p: round(profit), add: round(added), est: estimated ? 1 : 0, by });
   });
 
-  const value = out[out.length - 1].v, rateNow = (filler(fx)(lastDay) || { value: 0 }).value;
+  // Orders whose day has no price yet are held at what they cost. The days and the line wait for the price, so a past day never changes.
+  const wait = {}, pending = []; symbols.forEach((s) => { wait[s] = { qty: 0, thb: 0 }; });
+  list.slice(i).filter((t) => t.action === 'buy' || t.action === 'sell').forEach((t) => {
+    const p = pos[t.symbol], w = wait[t.symbol], part = p.qty ? Math.min(1, t.qty / p.qty) : 0;
+    pending.push({ id: t.id, at: t.at, day: t.day, symbol: t.symbol, name: assetInfo(t.symbol).name, action: t.action, qty: t.raw, thb: t.thb });
+    if (t.action === 'buy') { p.qty += t.qty; p.cost += t.thb; p.buys++; w.qty += t.qty; w.thb += t.thb; return; }
+    sales.push(Object.assign({ id: t.id, at: t.at, symbol: t.symbol, qty: t.raw, thb: t.thb, cost: round(p.cost * part), gain: round(t.thb - p.cost * part) }, t.qty > p.qty * 1.001 + 1e-6 ? { short: true } : {}));
+    p.realized += t.thb - p.cost * part; ['qty', 'cost', 'basis', 'last'].forEach((k) => { p[k] *= 1 - part; }); w.qty *= 1 - part; w.thb *= 1 - part;
+  });
+  if (!out.length) {
+    if (!pending.length) return none;
+    // The very first order: one day at cost, until there is a price.
+    const thb = round(symbols.reduce((n, s) => n + wait[s].thb, 0)); out.push({ d: pending[0].at.slice(0, 10), v: thb, i: thb, pl: 0, pct: 0, p: 0, add: thb, est: 0, by: {} });
+  }
+
+  const value = out[out.length - 1].v, rateNow = (filler(fx)(lastDay || '9999') || { value: 0 }).value;
   // What Dime shows: a fund at the NAV of the last finished day, dollars at today's rate on both sides, and a cost that begins again at a switch.
   const dimeOf = (s) => {
     const p = pos[s], fund = assetInfo(s).kind === 'fund', k = fund ? 1 : rateNow; let v = p.last;
-    if (fund && realUntil[s]) { const before = days[days.length - 2] || lastDay, q = filler(extendNav(prices[s], prices[assetInfo(s).proxy], fx, lastDay).nav)(before > realUntil[s] ? before : realUntil[s]); if (q) v = p.qty * q.value; }
-    const c = p.basis * k; return { mv: v, usd: fund || !k ? 0 : v / k, pl: v - c, base: c };
+    if (fund && realUntil[s]) { const before = days[days.length - 2] || lastDay, q = filler(extendNav(prices[s], prices[assetInfo(s).proxy], fx, lastDay).nav)(before > realUntil[s] ? before : realUntil[s]); if (q) v = (p.qty - wait[s].qty) * q.value; }
+    const c = p.basis * k + wait[s].thb; v += wait[s].thb; return { mv: v, usd: fund || !k ? 0 : v / k, pl: v - c, base: c };
   };
   const seen = {}; let sumV = 0, sumC = 0; symbols.filter((s) => pos[s].qty > 1e-9).forEach((s) => { const x = seen[s] = dimeOf(s); sumV += x.mv; sumC += x.base; });
+  const waiting = days.length ? round(symbols.reduce((n, s) => n + wait[s].thb, 0)) : 0;
   const holdings = symbols.filter((s) => pos[s].qty > 1e-9).map((s) => {
     const p = pos[s], a = assetInfo(s);
-    const gain = p.last - p.cost;
+    const held = p.last + wait[s].thb, gain = held - p.cost;
     if (realUntil[s] && (!navUntil || realUntil[s] < navUntil)) navUntil = realUntil[s];
     const x = seen[s];
-    return { symbol: s, name: a.name, code: a.cls || s, mv: round(x.mv), usd: round(x.usd), pl: round(x.pl), plPct: x.base ? round(x.pl / x.base * 100) : 0, share: sumV ? round(x.mv / sumV * 100) : 0, kind: a.kind, qty: round(p.qty, 7), price: p.lastPrice === null ? null : round(p.lastPrice, 4), value: round(p.last), cost: round(p.cost), gain: round(gain), gainPct: p.cost ? round(gain / p.cost * 100) : 0, income: round(p.income), weight: value ? round(p.last / value * 100) : 0, buys: p.buys };
+    return Object.assign({ symbol: s, name: a.name, code: a.cls || s, mv: round(x.mv), usd: round(x.usd), pl: round(x.pl), plPct: x.base ? round(x.pl / x.base * 100) : 0, share: sumV ? round(x.mv / sumV * 100) : 0, kind: a.kind, qty: round(p.qty, 7), price: p.lastPrice === null ? null : round(p.lastPrice, 4), value: round(held), cost: round(p.cost), gain: round(gain), gainPct: p.cost ? round(gain / p.cost * 100) : 0, income: round(p.income), realized: round(p.realized), weight: value ? round(held / (value + waiting) * 100) : 0, buys: p.buys }, wait[s].thb ? { wait: { qty: round(wait[s].qty, 7), thb: round(wait[s].thb) } } : {});
   }).sort((a, b) => b.mv - a.mv);
 
+  // Nothing left, and at least one sale: a class that was only switched is not among them.
+  const sold = symbols.filter((s) => pos[s].qty <= 1e-9).map((s) => ({ s, l: sales.filter((x) => x.symbol === s) })).filter((x) => x.l.length).map(({ s, l }) => {
+    const p = pos[s], a = assetInfo(s), add = (k) => round(l.reduce((n, x) => n + x[k], 0)), cost = add('cost');
+    return { symbol: s, name: a.name, code: a.cls || s, kind: a.kind, thb: add('thb'), cost, realized: round(p.realized), realizedPct: cost ? round(p.realized / cost * 100) : 0, income: round(p.income), buys: p.buys, at: l[l.length - 1].at, short: l.some((x) => x.short) };
+  }).sort((a, b) => (a.at < b.at ? 1 : -1));
+
   const end = out[out.length - 1];
-  return { days: out, holdings, navUntil, total: { mv: round(sumV), pl: round(sumV - sumC), plPct: sumC ? round((sumV - sumC) / sumC * 100) : 0, value: end.v, invested: end.i, gain: end.p, gainPct: end.i ? round(end.p / end.i * 100) : 0 }, lastTrade: list[list.length - 1].at.slice(0, 10) };
+  return { days: out, holdings, sold, sales, pending, navUntil, total: { mv: round(sumV), pl: round(sumV - sumC), plPct: sumC ? round((sumV - sumC) / sumC * 100) : 0, value: end.v, invested: end.i, gain: end.p, gainPct: end.i ? round(end.p / end.i * 100) : 0 }, lastTrade: list[list.length - 1].at.slice(0, 10) };
 }
 
 /** New York clock: is the US market open, and which US day is it. */
@@ -409,19 +441,22 @@ function parseDime(text, fx, today) {
       put([{ at, symbol, action: 'dividend', qty: 0, price: 0, thb: round(sign * toNum(last[1]) * (/USD/i.test(last[2]) ? fxRate : 1)), ccy: 'USD', status: 'done' }]);
       return;
     }
-    const price = after('Executed Price|Avg\\.? price|Average price|NAV|ราคาเฉลี่ย|Price|ราคา');
+    // A limit is not what was paid; it can stand above the price that was.
+    let price = after('Executed Price|Avg\\.? price|Average price'); if (price === null) price = after('NAV|ราคาเฉลี่ย|(?<!Limit |Stop )Price|ราคา');
     let qty = after('Shares|Units|Quantity|จำนวนหุ้น|จำนวนหน่วย|จำนวน(?!เงิน)');
     if (qty === null) { const m = flat.match(new RegExp(NUM + '\\s*(?:shares?|units?|หุ้น|หน่วย)', 'i')); qty = m ? toNum(m[1]) : null; }
     // Two different unit counts: the end of another order is stuck to this one.
     const units = new Set((flat.match(new RegExp('(?:Shares|Units)\\s*[:=]?\\s*' + NUM, 'ig')) || []).map((x) => toNum(x.match(new RegExp(NUM))[1])));
-    if (!qty || (!price && !cashes.length) || units.size > 1) { bad(); return; }
+    // Without a price there is nothing to check the units against: a screen read column by column puts the price where the units belong.
+    if (!qty || !price || units.size > 1) { bad(); return; }
     const ccy = kind === 'us' ? 'USD' : 'THB';
-    // Units, price and total must agree, or a digit was misread. The exchange rate is only roughly known here.
-    const near = (x) => { const k = x.n / (qty * price * (x.ccy === ccy ? 1 : ccy === 'USD' ? fxRate : 1 / fxRate)) - 1; return Math.abs(k) <= (x.ccy === ccy ? 0.05 : 0.25); };
-    const cash = price ? cashes.find(near) : cashes[0];
-    if (price && cashes.length && !cash) { bad(); return; }
+    // Units, price and total must agree, or a digit was misread. The rate of the day is within 2% of Dime's; before any rate of that time is here it is a guess.
+    const rough = typeof fx === 'function' && fx.knows && !fx.knows(at ? at.slice(0, 10) : today) ? 0.25 : 0.05;
+    const near = (x) => { const k = x.n / (qty * price * (x.ccy === ccy ? 1 : ccy === 'USD' ? fxRate : 1 / fxRate)) - 1; return Math.abs(k) <= (x.ccy === ccy ? 0.05 : rough); };
+    const cash = cashes.find(near);
+    if (cashes.length && !cash) { bad(); return; }
     const thb = cash && cash.ccy === 'THB' ? cash.n : (cash ? cash.n : qty * price) * (ccy === 'USD' ? fxRate : 1);
-    put([{ at, symbol, action: /^(Sell|ขาย)/i.test(t) ? 'sell' : 'buy', qty, price: price || round(thb / qty / (ccy === 'USD' ? fxRate : 1), 4), thb: round(thb), ccy, status: 'done' }]);
+    put([{ at, symbol, action: /^(Sell|ขาย)/i.test(t) ? 'sell' : 'buy', qty, price, thb: round(thb), ccy, status: 'done' }]);
   });
   return { trades, skipped, unread, cut, left };
 }
@@ -437,7 +472,7 @@ const likeOrder = (a, b) => a.symbol === b.symbol && a.action === b.action && (a
 const stripRe = (s) => String(s || '').replace(/^(?:\s*(?:re|fwd?|ตอบกลับ|ส่งต่อ)\s*:\s*)+/i, '').trim();
 
 /** ๑๒๐ as 120. The length stays the same. */
-const arabic = (s) => String(s).replace(/[๐-๙]/g, (d) => String(d.charCodeAt(0) - 0x0e50));
+const arabic = (s) => String(s).replace(/[๐-๙]/g, (d) => String(d.charCodeAt(0) - 0x0e50)).replace(/(?<=\d)，(?=\d)/g, ',');
 
 /* ---------- Codes and passwords: never stored, by any way in ---------- */
 // Words that name a code or a password.
@@ -496,7 +531,8 @@ const CATEGORIES = [
 ];
 function guessCategory(text, direction, rules) {
   const t = String(text || '');
-  const learned = Object.keys(rules || {}).find((k) => k && t.toLowerCase().indexOf(k.toLowerCase()) >= 0);
+  // A name of one letter would be found in nearly every text.
+  const learned = Object.keys(rules || {}).find((k) => k.trim().length > 1 && t.toLowerCase().indexOf(k.toLowerCase()) >= 0);
   if (learned) return rules[learned];
   if (direction === 'in') return 'รายรับ';
   const hit = CATEGORIES.find((c) => c[1].test(t));
@@ -523,7 +559,9 @@ function amountsIn(text) {
   let t = ' ' + arabic(text).replace(/\s+/g, ' ') + ' ', foreign = 0;
   const drop = (re, flags) => { t = t.replace(new RegExp(re, flags || 'ig'), ' ¦ '); };
   drop('(?<![\\d.,])\\d{1,2}([/.-])\\d{1,2}\\1\\d{2,4}(?!\\d)');
-  drop('(?<!\\d)\\d{1,2}\\s*(?:' + names + ')\\s*(?:(?:20|25)?\\d{2}(?![\\d,.]*\\d)(?!\\s*' + CUR + '))?');
+  drop('(?<!\\d)\\d{1,2}\\s*(?:' + names + ')\\s*(?:(?:20|25)?\\d{2}(?![\\d,.]*\\d)(?!\\s*' + CUR.replace('\\.?-', '\\.-') + '))?');
+  // In "22 ธ.ค. 2569 - 14:05" the dash belongs to the time: a year is not "2569.-".
+  drop('(?<!\\d)\\d{1,2}\\s*(?:' + EN_MONTHS.join('|') + ')[a-z]*\\.?,?\\s*(?:20|25)\\d{2}(?![\\d,.]*\\d)');
   drop('(?<!\\d)\\d{1,2}:\\d{2}(?::\\d{2})?'); drop('(?<!\\d)\\d{1,2}\\.\\d{2}\\s*น(?:\\.|(?=\\s))'); drop('เวลา\\s*\\d{1,2}\\.\\d{2}');
   // Account numbers: masked with x or *, written with dashes, or bare digits right after a word for account.
   drop('(?<![A-Za-z\\d])(?=[\\dx*•-]*[x*•])(?=[\\dx*•-]*\\d)[\\dx*•-]+'); drop('(?<![\\d.,])\\d+-\\d+(?:-\\d+)+');
@@ -535,11 +573,15 @@ function amountsIn(text) {
     x.replace(/(?<![\d.,])\d[\d.,]*/g, (raw, i) => {
       const tok = raw.replace(/[.,]+$/, ''), before = x.slice(0, i), after = x.slice(i + tok.length);
       if (/^\s*%/.test(after)) return raw;
+      // "1 ,500.00": the rest of the number stands behind a gap.
+      if (/^\s+[,.]\s*\d{3}(?!\d)/.test(after)) { doubt = true; return raw; }
       const cur = new RegExp('^\\s*' + CUR, 'i').test(after) || /(?:฿|THB|\((?:บาท|THB)\)\s*:?)\s*$/i.test(before), label = (before.match(/(จำนวน(?:เงิน)?|amount|เป็นเงิน)\s*(?:\((?:บาท|THB)\))?\s*:?\s*$/i) || [])[1] || '';
       if (!/^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(tok)) { if (cur || label || /\.\d{2}$/.test(tok)) doubt = true; return raw; }
       if (!cur && !/\.\d{2}$/.test(tok) && !(label && (label !== 'จำนวน' || /,/.test(tok)))) return raw;
       // "12, 500.00", "12 500.00" and "5O0.00" are one number that was read in pieces.
-      if (/\d\s*[,.]\s*$/.test(before) || (/\d\s+$/.test(before) && /^\d{3}(?!\d)/.test(tok)) || /^[A-Za-z]{1,3}[.,]?\d/.test(after) || /[\d.,][A-Za-z]$/.test(before)) { doubt = true; return raw; }
+      if (/\d\s*[,.]\s*$/.test(before) || (/\d\s+$/.test(before) && /^\d{3}(?!\d)/.test(tok)) || /^[A-Za-z]{1,3}[.,]?\d/.test(after) || /[\d.,][A-Za-z]$/.test(before)
+        // "I2,500.00", "1;500.00" and "1'500.00": the first digit was read as something else.
+        || (/[A-Za-z;'’،_|]$/.test(before) && !/(?:THB|baht|amount)$/i.test(before))) { doubt = true; return raw; }
       if (toNum(tok) > 0) out.push({ n: toNum(tok), label });
       return raw;
     });
@@ -625,6 +667,15 @@ function readMail(subject, body) {
   const whole = readBank(all);
   if (!whole.row && !whole.doubt && !whole.ad) return {};
   return sells(all) && !dir && !ACCOUNT.test(all) ? { ad: true } : { doubt: true, dir: dir || whole.dir || '' };
+}
+/** The time and the number of the payment that a mail prints, as { at, ref }, or {}. The mail itself may come after midnight or much later. `sent`: when it came. */
+function mailFacts(body, sent) {
+  const t = arabic(body || ''), line = (t.match(/(?:วันที่(?:และเวลา)?\s*(?:ที่)?\s*(?:ทำรายการ|โอนเงิน|ชำระเงิน)|วัน\s*(?:และ|\/|-)?\s*เวลา\s*(?:ที่)?\s*ทำรายการ|transaction\s+date(?:\s*(?:\/|and|&)\s*time)?)\s*:?[ \t]*([^\n]+)/i) || [])[1] || '';
+  const en = dimeDate(line) || '', day = en.slice(0, 10) || (/\d{4}|[ก-๙]\.?\s*\d{2}/.test(line) && thaiDate(' ' + line.replace(/วันที่/g, ' '), sent.slice(0, 10))) || '', time = line.match(/(\d{1,2}):(\d{2})/);
+  if (!day || day > sent.slice(0, 10) || daysBetween(day, sent.slice(0, 10)) > 3) return {};
+  if (!time) return day === sent.slice(0, 10) ? {} : { at: day + 'T12:00', loose: true };
+  const at = en.length > 10 ? en : day + 'T' + pad(time[1]) + ':' + time[2], ref = (t.match(/(?:เลขที่\s*(?:ทำ)?รายการ|transaction\s+(?:no|number|id)\.?)\s*:?\s*(?=[A-Za-z]*\d)([A-Za-z0-9]{8,})/i) || [])[1] || '';
+  return at > sent.slice(0, 11) + '24' || Number(time[1]) > 23 ? {} : ref ? { at, ref } : { at };
 }
 /** What is kept of a long mail: from its start, or from where the first amount is near. */
 function mailText(subject, body, max) {
@@ -794,42 +845,127 @@ const pays = (price, money) => Math.abs(price - money) < 0.5 || Math.abs(price *
 
 /** A name without its title, so "คุณบี" and "นาย บี" are the same person. */
 const bareName = (s) => String(s || '').toLowerCase().replace(/^\s*(?:คุณ|นางสาว|นาย|นาง|น\.ส\.|พี่|น้อง|บริษัท|บจก\.?|mr\.?|mrs\.?|ms\.?|miss)\s*/, '').replace(/\s/g, '');
-const namesClient = (who, client) => { const a = bareName(who), b = bareName(client); return !!a && !!b && (a.indexOf(b) >= 0 || (a.length > 2 && b.indexOf(a) >= 0)); };
+// A short name must be a word of its own: "บี" is not in "ดอกเบี้ย".
+const namesClient = (who, client) => { const a = bareName(who), b = bareName(client); return !!a && !!b && ((b.length > 3 ? a.indexOf(b) >= 0 : a === b || String(who).split(/[\s.,()&\/-]+/).some((w) => bareName(w) === b)) || (a.length > 2 && b.indexOf(a) >= 0)); };
 
 /** The bank has not confirmed this income yet: the owner wrote it down by closing a job. */
 const byClosing = (m) => m.source === 'job' && !m.seen && !m.hidden && !!m.jobId;
 
-/** Jobs this incoming money may pay: unpaid ones, and ones closed by hand in the last 7 days whose income may be this same money. */
-function jobsFor(m, jobs, book) {
-  const day = m.at.slice(0, 10), at = book.findIndex((x) => x.id === m.id);
+/** Whether what came in so far pays the job: less than 1 baht is missing, or just the 3%. */
+const paidOff = (j, sum) => j.amount > 0 && sum > 0 && (dueOf(j) - sum < 1 || Math.abs(j.amount * 0.97 - sum) <= 1);
+/** Whether 3% was kept back, as the money shows; also when 7% VAT was paid on top. */
+const kept3 = (price, sum) => (price - sum >= 0.5 && Math.abs(price * 0.97 - sum) <= 1) || Math.abs(price * 1.04 - sum) <= 1;
+/** The money book by job: `have` is what came in for a job, `own` where the income written by closing it stands, `at` where a row stands. */
+function bookOf(book) {
+  const b = { have: {}, own: {}, at: {} };
+  book.forEach((x, i) => { b.at[x.id] = i; if (!x.jobId || x.hidden) return; if (x.direction === 'in') b.have[x.jobId] = round((b.have[x.jobId] || 0) + x.amount); if (byClosing(x) && b.own[x.jobId] === undefined) b.own[x.jobId] = i; });
+  return b;
+}
+
+/** Jobs this incoming money may pay: unpaid ones, also as the last part, and ones closed by hand in the last 7 days whose income may be this same money. */
+function jobsFor(m, jobs, book, index) {
+  const b = index || bookOf(book), day = m.at.slice(0, 10), at = b.at[m.id];
   return jobs.filter((j) => !j.hidden && j.amount > 0).map((j) => {
-    if (!j.paid) return pays(j.amount, m.amount) && daysBetween(j.date, day) > -45 ? { j } : null;
+    const have = b.have[j.id] || 0;
+    if (!j.paid) return (pays(j.amount, have + m.amount) || (have && Math.abs(dueOf(j) - have - m.amount) < 1)) && daysBetween(j.date, day) > -45 ? { j } : null;
     // Only income written before this money arrived; otherwise the owner has already seen both.
-    const i = book.findIndex((x) => x.jobId === j.id && byClosing(x)), own = book[i];
-    return own && (at < 0 || i < at) && Math.abs(daysBetween(own.at.slice(0, 10), day)) <= 7 && (pays(j.amount, m.amount) || Math.abs(own.amount - m.amount) < 0.5) ? { j, own } : null;
+    const i = b.own[j.id], own = book[i]; if (!own || !(at === undefined || i < at)) return null;
+    // A mail that is read late tells of money from before the tap. Beyond a week it must name the client.
+    const gap = daysBetween(day, own.at.slice(0, 10)), rest = round(have - own.amount);
+    if (Math.abs(gap) > 45 || !(pays(j.amount, rest + m.amount) || Math.abs(own.amount - m.amount) < 0.5 || (rest > 0 && pays(own.amount, m.amount)))) return null;
+    const who = (m.who || '') + ' ' + (m.note || ''), named = namesClient(who, j.client);
+    if (Math.abs(gap) <= 7 || (gap > 0 && daysBetween(j.date, day) > -45 && named)) return { j, own };
+    // Otherwise it can as well be the next payment of the same price: `late` is a question for the owner.
+    return named || !jobs.some((x) => x.client && x.client !== j.client && namesClient(who, x.client)) ? { j, own, late: true } : null;
   }).filter(Boolean);
 }
 
+const isIncome = (m) => m.direction === 'in' && !m.hidden && m.category !== 'ย้ายเงินตัวเอง' && m.category !== 'ลงทุน';
+/** Whether this money can be a part of what the job still owes: from the same client, and smaller. */
+const isPart = (m, j, have) => isIncome(m) && !m.jobId && !m.noMatch && !j.hidden && j.amount > 0 && dueOf(j) - (have || 0) - m.amount >= 1 && daysBetween(j.date, m.at.slice(0, 10)) > -45 && namesClient((m.who || '') + ' ' + (m.note || ''), j.client);
+
 /** Freelance income often arrives with 3% withholding tax already taken off, so accept both. `book` is all money, oldest first. */
 function matchJobs(money, jobs, book) {
-  const out = [];
+  const out = [], all = book || money, index = bookOf(all);
   money.filter((m) => m.direction === 'in' && !m.jobId && !m.noMatch && m.category !== 'ย้ายเงินตัวเอง').forEach((m) => {
     // Of a long job only the oldest unpaid round of that price is offered: the others look the same.
     const old = (j) => j.proj && !j.paid && jobs.some((x) => x.proj === j.proj && x !== j && !x.paid && !x.hidden && x.amount === j.amount && (x.date < j.date || (x.date === j.date && x.id < j.id)));
-    const hits = jobsFor(m, jobs, book || money).filter((x) => !old(x.j))
+    const hits = jobsFor(m, jobs, all, index).filter((x) => !old(x.j))
       .map((x) => Object.assign(x, { score: (x.j.client && namesClient(m.who + ' ' + m.note, x.j.client) ? 0 : 100) + Math.min(99, Math.abs(daysBetween(x.j.date, m.at.slice(0, 10)))) }))
       .sort((a, b) => a.score - b.score).slice(0, 5);
-    if (hits.length) out.push({ moneyId: m.id, amount: m.amount, at: m.at, who: m.who, jobs: hits.map((h) => ({ id: h.j.id, title: h.j.title, client: h.j.client, amount: h.j.amount, withheld: Math.abs(h.j.amount - m.amount) >= 0.5, closed: h.own ? h.own.amount : 0 })) });
+    if (hits.length) out.push({ moneyId: m.id, amount: m.amount, at: m.at, who: m.who, jobs: hits.map((h) => ({ id: h.j.id, title: h.j.title, client: h.j.client, amount: h.j.amount, withheld: Math.abs(h.j.amount - (h.own ? 0 : index.have[h.j.id] || 0) - m.amount) >= 0.5, closed: h.own ? h.own.amount : 0 })) });
     else {
       // One transfer for several rounds of a long job, counted from the oldest.
       const by = {}; jobs.filter((j) => j.proj && !j.paid && !j.hidden && j.amount > 0 && daysBetween(j.date, m.at.slice(0, 10)) >= 0).sort((a, b) => (a.date < b.date ? -1 : 1)).forEach((j) => (by[j.proj] = by[j.proj] || []).push(j));
-      Object.keys(by).some((p) => { let sum = 0; const n = by[p].findIndex((j, i) => { sum += j.amount; return i > 0 && pays(sum, m.amount); }); if (n > 0) out.push({ moneyId: m.id, amount: m.amount, at: m.at, who: m.who, jobs: [], proj: p, laps: by[p].slice(0, n + 1).map((j) => j.id) }); return n > 0; });
+      Object.keys(by).some((p) => { let sum = 0, have = 0; const n = by[p].findIndex((j, i) => { sum += j.amount; have += index.have[j.id] || 0; return i > 0 && pays(sum, have + m.amount); }); if (n > 0) out.push({ moneyId: m.id, amount: m.amount, at: m.at, who: m.who, jobs: [], proj: p, laps: by[p].slice(0, n + 1).map((j) => j.id) }); return n > 0; });
+      // Rounds closed by hand, and the bank tells of the same sum later than a week after.
+      if (!out.length || out[out.length - 1].moneyId !== m.id) all.some((x, i) => {
+        if (!byClosing(x) || x.jobId.indexOf('+') < 0 || i >= index.at[m.id] || Math.abs(daysBetween(x.at.slice(0, 10), m.at.slice(0, 10))) > 45 || !(pays(x.amount, m.amount) || pays(m.amount, x.amount))) return false;
+        const ids = x.jobId.split('+'), j = jobs.find((y) => y.id === ids[0]), who = m.who + ' ' + m.note; if (!j || !(namesClient(who, j.client) || !jobs.some((y) => y.client && y.client !== j.client && namesClient(who, y.client)))) return false;
+        out.push({ moneyId: m.id, amount: m.amount, at: m.at, who: m.who, jobs: [], proj: j.proj, laps: ids, closed: x.amount }); return true;
+      });
     }
   });
   return out;
 }
 
-if (typeof module !== 'undefined') module.exports = { hasCode, stripRe, usMarket, ASSETS, FX, round, addDays, bkkDay, daysBetween, weekday, assetInfo, sessionDay, extendNav, buildPortfolio, habitPlan, planDca, dueDay, roundOf, missedRounds, roundMap, pricePlan, pays, parseDime, likeOrder, sameOrder, isSecret, safeText, moneyIn, isPerson, TO_PERSON, dueOf, guessCategory, parseBank, readBank, readMail, mailText, payLike, amountsIn, slipLike, parseSlip, thaiDate, findAmount, sureAmount, pieceOffers, UNITS, parseJob, parseSentence, namesClient, jobsFor, matchJobs, TH_MONTHS_FULL, JOB_WORDS };
+/** Income that may be a part of what a job of the same client still owes. `matches`: what matchJobs found; money that pays something whole is not asked about twice. */
+function matchParts(money, jobs, book, matches) {
+  const { have } = bookOf(book || money), known = {}; (matches || []).forEach((x) => { known[x.moneyId] = 1; });
+  // Of a long job only the oldest unpaid round.
+  const open = jobs.filter((j) => !j.paid && !j.hidden && !(j.proj && jobs.some((x) => x.proj === j.proj && x !== j && !x.paid && !x.hidden && (x.date < j.date || (x.date === j.date && x.id < j.id)))));
+  return money.filter((m) => !known[m.id]).map((m) => {
+    const gap = (j) => Math.abs(daysBetween(j.date, m.at.slice(0, 10))), hits = open.filter((j) => isPart(m, j, have[j.id])).sort((a, b) => gap(a) - gap(b)).slice(0, 5);
+    return hits.length ? { moneyId: m.id, amount: m.amount, at: m.at, who: m.who, jobs: hits.map((j) => { const left = round(dueOf(j) - (have[j.id] || 0)); return { id: j.id, title: j.title, client: j.client, left, after: round(left - m.amount) }; }) } : null;
+  }).filter(Boolean);
+}
+
+/* ---------- A year, for the tax return ---------- */
+
+/**
+ * What came in, by the year it came in: work per client before and after the 3%, income without a job, dividends, and profit from sales. Newest year first.
+ * price = got + tax, always. A part counts in its own year, with the tax that was taken from it.
+ */
+function yearBook(jobs, money, trades, sales) {
+  const Y = {}, year = (at) => { const y = at.slice(0, 4); return Y[y] || (Y[y] = { year: y, price: 0, tax: 0, got: 0, clients: {}, other: { got: 0, n: 0, tax: null, rows: [] }, dividends: { gross: 0, tax: 0, net: 0, noTax: 0 }, realized: 0, soldFor: 0, sales: 0, short: 0 }); };
+  const J = {}; jobs.forEach((j) => { if (!j.hidden) J[j.id] = j; });
+  // One payment for several rounds ties them together: their price and their money are compared as a whole.
+  const top = {}, find = (id) => (top[id] === undefined || top[id] === id ? id : find(top[id])), sets = {};
+  const paid = money.filter(isIncome).map((m) => ({ m, ids: String(m.jobId || '').split('+').filter((id) => J[id]) }));
+  paid.forEach((x) => x.ids.forEach((id) => { top[id] = top[id] || id; top[find(id)] = find(x.ids[0]); }));
+  paid.forEach(({ m, ids }) => {
+    if (ids.length) { const k = find(ids[0]), s = sets[k] = sets[k] || { jobs: {}, money: [] }; ids.forEach((id) => { s.jobs[id] = J[id]; }); s.money.push(m); return; }
+    const o = year(m.at).other; o.got += m.amount; o.n++; o.rows.push({ id: m.id, at: m.at, who: m.who || m.note || '', amount: m.amount });
+  });
+  Object.keys(sets).forEach((k) => {
+    const l = Object.keys(sets[k].jobs).map((id) => sets[k].jobs[id]), all = l.reduce((n, j) => n + j.amount, 0), got = sets[k].money.reduce((n, m) => n + m.amount, 0);
+    // Paid in full: no tax. 3% less: that is the tax. Anything else follows the switch of the job; without it the lower sum is simply the price.
+    const on = l.some((j) => j.tax), plain = Math.abs(all - got) < 0.5 || Math.abs(all * 1.07 - got) <= 1, whole = kept3(all, got), parts = sets[k].money, client = (l.find((j) => j.client) || {}).client || '';
+    // The tax belongs to the payment it was taken from. A payment that is a round share of the price as it stands came without.
+    const neatly = (n) => ([2, 3, 4, 5, 10].some((d) => { const x = n / all * d; return x > 0.5 && Math.abs(x - Math.round(x)) * all / d < 0.02; }) ? 2 : n % 1000 < 0.01 ? 1.5 : n % 100 < 0.01 ? 1 : 0), full = (n) => neatly(n) > 0;
+    let from = plain || !(whole || on) ? [] : parts.filter((m) => !(full(m.amount) && !full(round(m.amount / 0.97)))); if (whole && !from.length) from = parts;
+    // All of it taken from one of several payments, when that gives rounder prices than a share from each.
+    if (whole && parts.length > 1) { const fit = (f) => { const s = parts.map((m) => neatly(round(f(m)))); return s.every(Boolean) ? s.reduce((a, b) => a + b, 0) : 0; }; let best = fit((m) => m.amount / 0.97); if (best) from = parts; parts.forEach((k) => { const s = fit((m) => m.amount + (m === k ? all - got : 0)); if (s > best) { best = s; from = [k]; } }); }
+    if (on && !whole && l.every((j) => j.paid) && parts.length === 1) from = plain ? [] : parts;
+    const base = from.reduce((n, m) => n + m.amount, 0), total = whole ? round((Math.abs(all * 1.04 - got) <= 1 ? all * 1.07 : all) - got) : round(base / 0.97 - base);
+    let sum = 0; parts.sort((a, b) => (a.at < b.at ? -1 : 1)).forEach((m) => {
+      // Rounded as a running sum, so that the parts add up to the whole.
+      const tax = from.indexOf(m) < 0 ? 0 : round(round((sum + m.amount) / base * total) - round(sum / base * total)), price = round(m.amount + tax), y = year(m.at), c = y.clients[client] = y.clients[client] || { client, price: 0, tax: 0, got: 0, n: 0 }; if (from.indexOf(m) >= 0) sum += m.amount;
+      [y, c].forEach((x) => { x.price += price; x.tax += tax; x.got += m.amount; }); c.n++;
+    });
+  });
+  const pay = trades.filter((t) => isDone(t) && t.action === 'dividend');
+  pay.forEach((t) => {
+    const d = year(t.at).dividends; d.net += t.thb; if (t.thb < 0) { d.tax -= t.thb; return; } d.gross += t.thb;
+    // Without a row for the tax nobody knows whether this is before or after it.
+    if (!pay.some((x) => x.thb < 0 && x.symbol === t.symbol && Math.abs(daysBetween(x.at.slice(0, 10), t.at.slice(0, 10))) <= 3)) d.noTax += t.thb;
+  });
+  (sales || []).forEach((s) => { const y = year(s.at); y.realized += s.gain; y.soldFor += s.thb; y.sales++; if (s.short) y.short++; });
+  const neat = (o) => { Object.keys(o).forEach((k) => { if (typeof o[k] === 'number') o[k] = round(o[k]); }); return o; };
+  return Object.keys(Y).sort().reverse().map((k) => { const y = neat(Y[k]); neat(y.other); neat(y.dividends); y.other.rows.sort((a, b) => (a.at < b.at ? 1 : -1)); y.clients = Object.keys(y.clients).map((c) => neat(y.clients[c])).sort((a, b) => b.price - a.price); return y; });
+}
+
+if (typeof module !== 'undefined') module.exports = { hasCode, stripRe, usMarket, ASSETS, FX, round, addDays, bkkDay, daysBetween, weekday, assetInfo, sessionDay, extendNav, buildPortfolio, habitPlan, planDca, dueDay, roundOf, missedRounds, roundMap, pricePlan, pays, parseDime, likeOrder, sameOrder, isSecret, safeText, moneyIn, isPerson, TO_PERSON, dueOf, guessCategory, parseBank, readBank, readMail, mailText, mailFacts, payLike, amountsIn, slipLike, parseSlip, thaiDate, findAmount, sureAmount, pieceOffers, UNITS, parseJob, parseSentence, namesClient, jobsFor, matchJobs, matchParts, isPart, isIncome, kept3, paidOff, yearBook, TH_MONTHS_FULL, JOB_WORDS };
 
 
 /* App logic. Talks to the outside only through `io`, so Apps Script and the local server run the same code. */
@@ -854,8 +990,55 @@ function checkHeadings(table, head) {
   const cols = Object.keys(TABLES[table]), odd = head.some((h) => h && cols.indexOf(h) < 0), gone = cols.filter((c) => head.indexOf(c) < 0 && ((odd && c !== 'loose') || LATER.indexOf(c) < 0));
   if (gone.length) throw new Error('แท็บ ' + table + ' ใน Google Sheet ไม่มีหัวคอลัมน์ ' + gone.join(', ') + ' แก้ชื่อหัวคอลัมน์กลับก่อน แอปจึงจะบันทึกได้');
 }
+/* ---------- The sheet as the owner may have changed it by hand ---------- */
+const HAND = { trades: { at: 'day', symbol: 'word', action: /^(?:buy|sell|dividend|switchIn|switchOut)$/ }, prices: { symbol: 'word', day: 'day', close: 'more' }, money: { at: 'day', direction: /^(?:in|out)$/, amount: 'some' }, jobs: { date: 'day', paidAt: 'day?' }, projects: { at: 'day?' }, inbox: { at: 'day' }, meta: { value: 'json' } };
+/** A day as the app writes it, from what a hand may have typed: 22/12/2026, 22 ธ.ค. 2569. '' when it is none, or has no year. */
+function dayTyped(x) {
+  const t = x.trim().replace(/^(\d{4}-\d\d-\d\d) (?=\d)/, '$1T'), iso = /^(\d{4}-\d\d-\d\d)(?:T\d\d:\d\d.*)?$/.exec(t), real = (d) => { const n = Date.parse(d + 'T00:00:00Z'); return d > '2000' && d < '2100' && !isNaN(n) && new Date(n).toISOString().slice(0, 10) === d; };
+  if (iso) return real(iso[1]) ? t : '';
+  const d = /\d{4}/.test(t) ? CORE.thaiDate(t, '2026-01-01') : '', time = /(?:^|\s)(\d{1,2}):(\d{2})/.exec(t);
+  return d && real(d) ? d + (time ? 'T' + ('0' + time[1]).slice(-2) + ':' + time[2] : '') : '';
+}
+/**
+ * The rows of one tab. What a hand has typed is understood where it is clear (1,500 or ฿1500). A row that cannot be read is not guessed at:
+ * it stays in `odd` as it is, goes back to its place with the next save, and `faults` says which cell it is. Emptied rows are gone.
+ */
+function readSheet(t, head, values) {
+  checkHeadings(t, head);
+  const types = TABLES[t], must = HAND[t] || {}, rows = [], odd = [], faults = [], ids = {}, idAt = head.indexOf('id');
+  if (idAt >= 0) values.forEach((r) => { ids[r[idAt]] = 1; });
+  values.forEach((r, n) => {
+    if (r.every((x) => !String(x).trim())) return;
+    const o = {}, more = {}; let bad = '';
+    head.forEach((k, i) => {
+      const x = r[i]; if (!types[k] || k in o) { if (x !== '') more[i] = x; return; }
+      if (types[k] === 'n') {
+        const s = x.replace(/฿|บาท|THB|\s/gi, ''), n1 = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d*)?(?:e[+-]?\d+)?$/i.test(s) ? Number(s.replace(/,/g, '')) : NaN;
+        o[k] = n1; if (isNaN(n1) || (must[k] === 'more' && !(n1 > 0)) || (must[k] === 'some' && !s)) bad = bad || k;
+      } else o[k] = types[k] === 'b' ? /^(?:yes|true|ใช่)$/i.test(x) : x.replace(/^ (?=[=+])/, '');
+    });
+    Object.keys(must).forEach((k) => {
+      const w = must[k], x = o[k]; if (x === undefined || bad || w === 'more' || w === 'some' || (w === 'day?' && !x)) return;
+      if (w === 'day' || w === 'day?') { o[k] = dayTyped(x); if (!o[k]) bad = k; } else if (w === 'json') { try { JSON.parse(x); } catch (e) { bad = k; } } else if (w === 'word' ? !x.trim() : !w.test(x)) bad = k;
+    });
+    if (bad) { odd.push({ n, cells: r.slice() }); faults.push({ tab: t, row: n + 2, col: bad, value: String(r[head.indexOf(bad)]).slice(0, 40) }); return; }
+    // A row typed in by hand has no id, and without one it could not be changed in the app.
+    if (idAt >= 0 && !o.id) { let id = 'sheet-' + (n + 2); while (ids[id]) id += 'x'; ids[id] = 1; o.id = id; }
+    // What stands in columns of the owner's own goes with its row, and is not sent anywhere.
+    if (Object.keys(more).length) Object.defineProperty(o, 'more', { value: more });
+    rows.push(o);
+  });
+  return { rows, odd, faults };
+}
+/** The tab as it is written back: the headings where they were, the rows, and the ones that could not be read as they were. Tells `was` where those are now. */
+function writeSheet(t, rows, was) {
+  const types = TABLES[t], head = (was.head || []).slice(); Object.keys(types).forEach((k) => { if (head.indexOf(k) < 0) head.push(k); });
+  const v = rows.map((r) => head.map((k, i) => (!types[k] ? (r.more || {})[i] || '' : types[k] === 'b' ? (r[k] ? 'yes' : '') : r[k] === undefined || r[k] === null ? '' : String(r[k]).replace(/^(?=[=+])/, ' '))));
+  (was.odd || []).forEach((x, i) => { x.n = Math.min(x.n, v.length); v.splice(x.n, 0, head.map((k, c) => x.cells[c] || '')); was.faults[i].row = x.n + 2; });
+  was.head = head; return [head].concat(v);
+}
 // Goes up with every update. The settings page shows it, and says when Google still runs an older one.
-const VERSION = 'beta 0.0.8';
+const VERSION = 'beta 0.0.9';
 // Notices of a bank that tell of no payment.
 const NOTICE = /terms\s*(?:and|&|\/)\s*conditions|ข้อกำหนด|เงื่อนไขการใช้|new functions|นโยบาย|privacy|ปิดปรับปรุง|ประกาศ|\(\s*fail(?:ure|ed)?\s*\)|unsuccessful|ไม่สำเร็จ|result of (?:updat|chang|regist|add|remov|cancel)\w*|e-?mail address|password|รหัสผ่าน/i;
 // Words that a slip or a payment screen of a bank has, and a poster or a price list has not.
@@ -863,11 +1046,13 @@ const BANKISH = /K\s?PLUS|กสิกร|SCB|ไทยพาณิชย์|ก
 // The stored word stays, the shown one is clearer.
 const catName = (c) => (c === 'ย้ายเงินตัวเอง' ? 'โอนเข้าบัญชีตัวเอง' : c);
 const NO_SPEND = ['ลงทุน', 'ย้ายเงินตัวเอง'];
+// The address a mail really comes from, whatever name stands before it.
+const KNOWN = { bank: /@(?:[\w-]+\.)*kasikornbank\.com>?\s*$/i, dime: /@(?:[\w-]+\.)*dime\.co\.th>?\s*$/i };
 // Places a payment arrives from by itself. `hand` and `text` come from the owner, `job` from closing a job.
 const AUTO = ['slip', 'bank', 'mail'];
 
 // Core is global in Apps Script and a module in Node.
-const CORE = typeof require === 'function' && typeof module !== 'undefined' ? require('./core.js') : { hasCode, usMarket, ASSETS, FX, round, addDays, bkkDay, daysBetween, assetInfo, buildPortfolio, sessionDay, habitPlan, planDca, missedRounds, roundMap, dueDay, pricePlan, pays, parseDime, likeOrder, sameOrder, stripRe, safeText, moneyIn, guessCategory, isPerson, TO_PERSON, dueOf, readBank, readMail, mailText, payLike, amountsIn, slipLike, parseSlip, thaiDate, sureAmount, pieceOffers, UNITS, parseJob, parseSentence, namesClient, jobsFor, matchJobs, TH_MONTHS_FULL, JOB_WORDS };
+const CORE = typeof require === 'function' && typeof module !== 'undefined' ? require('./core.js') : { hasCode, usMarket, ASSETS, FX, round, addDays, bkkDay, daysBetween, weekday, assetInfo, buildPortfolio, sessionDay, habitPlan, planDca, missedRounds, roundMap, dueDay, pricePlan, pays, parseDime, likeOrder, sameOrder, stripRe, safeText, moneyIn, guessCategory, isPerson, TO_PERSON, dueOf, readBank, readMail, mailText, mailFacts, payLike, amountsIn, slipLike, parseSlip, thaiDate, sureAmount, pieceOffers, UNITS, parseJob, parseSentence, namesClient, jobsFor, matchJobs, matchParts, isPart, isIncome, kept3, paidOff, yearBook, TH_MONTHS_FULL, JOB_WORDS };
 
 // The rows first, what remembers them last: a run that stops halfway is then repeated, not lost.
 const ORDER = ['trades', 'money', 'jobs', 'projects', 'inbox', 'prices', 'meta', 'log'];
@@ -898,15 +1083,17 @@ function Outside(io) {
 
   function fetchYahoo(symbol, from) {
     const j = io.fetchJson(yahooUrl(symbol, from));
-    const r = j.chart.result[0], off = r.meta.gmtoffset * 1000, close = r.indicators.quote[0].close, out = {};
-    (r.timestamp || []).forEach((t, i) => { if (close[i]) out[new Date(t * 1000 + off).toISOString().slice(0, 10)] = C.round(close[i], 6); });
+    const r = j.chart.result[0], off = r.meta.gmtoffset * 1000, close = r.indicators.quote[0].close, out = {}, dayOf = (t) => new Date(t * 1000 + off).toISOString().slice(0, 10);
+    // `gmtoffset` is the one of today. The rate's bar begins at midnight in London, which by the winter clock of today was 23:00 of the day before all summer. Shares begin in the morning, so no clock moves them.
+    const barDay = (t) => dayOf((t + r.meta.gmtoffset) % 86400 === 82800 ? t + 3600 : t);
+    (r.timestamp || []).forEach((t, i) => { if (close[i]) out[barDay(t)] = C.round(close[i], 6); });
     // After trading ends Yahoo can leave the day's close empty for hours, while the last price is already in the same answer.
-    const m = r.meta, last = (r.timestamp || []).length - 1, dayOf = (t) => new Date(t * 1000 + off).toISOString().slice(0, 10);
-    if (last >= 0 && !close[last] && m.regularMarketPrice > 0 && m.regularMarketTime && dayOf(m.regularMarketTime) === dayOf(r.timestamp[last])) out[dayOf(r.timestamp[last])] = C.round(m.regularMarketPrice, 6);
+    const m = r.meta, last = (r.timestamp || []).length - 1;
+    if (last >= 0 && !close[last] && m.regularMarketPrice > 0 && m.regularMarketTime && dayOf(m.regularMarketTime) === barDay(r.timestamp[last])) out[barDay(r.timestamp[last])] = C.round(m.regularMarketPrice, 6);
     // While trading goes on the last price is not the close. After an early end of the day (a half day) the last price stops moving.
     const now = new Date(io.now()).getTime() / 1000, day = m.currentTradingPeriod && m.currentTradingPeriod.regular;
-    const live = day && last >= 0 && m.regularMarketTime && now >= day.start && now < day.end && now - m.regularMarketTime < 1800 && dayOf(m.regularMarketTime) === dayOf(r.timestamp[last]) ? dayOf(r.timestamp[last]) : '';
-    const sp = r.events && r.events.splits ? Object.keys(r.events.splits).map((k) => r.events.splits[k]).map((x) => ({ day: new Date(x.date * 1000 + off).toISOString().slice(0, 10), ratio: x.numerator / x.denominator })) : [];
+    const live = day && last >= 0 && m.regularMarketTime && now >= day.start && now < day.end && now - m.regularMarketTime < 1800 && dayOf(m.regularMarketTime) === barDay(r.timestamp[last]) ? barDay(r.timestamp[last]) : '';
+    const sp = r.events && r.events.splits ? Object.keys(r.events.splits).map((k) => r.events.splits[k]).map((x) => ({ day: dayOf(x.date), ratio: x.numerator / x.denominator })) : [];
     return { prices: out, splits: sp, live };
   }
 
@@ -977,7 +1164,7 @@ function Service(io) {
     held = []; let out; try { out = fn(); } catch (e) { const l = held; held = null; if (l.length) Object.keys(cache).forEach((k) => delete cache[k]); throw e; }
     const l = held; held = null; ORDER.filter((t) => l.indexOf(t) >= 0).forEach(save); return out;
   }
-  const save = (t) => { if (held) { if (held.indexOf(t) < 0) held.push(t); return; } try { io.write(t, cache[t]); } catch (e) { Object.keys(cache).forEach((k) => delete cache[k]); throw e; } };
+  const save = (t) => { if (held) { if (held.indexOf(t) < 0) held.push(t); return; } try { io.write(t, rows(t)); } catch (e) { Object.keys(cache).forEach((k) => delete cache[k]); throw e; } };
   const today = () => C.bkkDay(now());
   const stamp = (d) => new Date(new Date(d || now()).getTime() + 7 * 3600e3).toISOString().slice(0, 16);
   const meta = (k, fallback) => { const r = rows('meta').find((x) => x.key === k); return r ? JSON.parse(r.value) : fallback; };
@@ -988,6 +1175,11 @@ function Service(io) {
   /** A row as it is now, for undo. */
   const keep = (table, r) => ({ table, row: Object.assign({}, r) });
 
+  /** What rows that cannot be read hold in this column, so that nothing is brought in again in their place. */
+  const lost = (t, col) => { rows(t); return io.lost ? io.lost(t, col) : []; };
+  /** Notes that a source has delivered. A source that falls silent looks just like a month with little spending. */
+  const hear = (k) => { const h = meta('heard', {}); h[k] = new Date(io.now()).toISOString(); setMeta('heard', h); };
+
   /* ----- Market data ----- */
 
   function priceTable() {
@@ -996,21 +1188,23 @@ function Service(io) {
     return out;
   }
 
+  const firstDay = () => C.addDays(rows('trades').map((t) => t.at.slice(0, 10)).sort()[0] || today(), -7);
   /** What to ask the price sources for. */
   function wantPrices() {
     const trades = rows('trades'); if (!trades.length) return [];
-    const first = C.addDays(trades.map((t) => t.at.slice(0, 10)).sort()[0], -7), table = priceTable(), splits = meta('splits', {});
+    const first = firstDay(), table = priceTable(), splits = meta('splits', {});
     return [C.FX, 'SPY', 'QQQ'].concat(Array.from(new Set(trades.map((t) => t.symbol)))).map((s) => {
       const have = Object.keys(table[s] || {}).sort(), known = splits[s] || [];
       // Re-read a short overlap so today's unfinished price is replaced by the final one. A split not yet confirmed needs everything.
-      const from = have.length && have[0] <= C.addDays(first, 10) && known.every((x) => x.ok) ? C.addDays(have[have.length - 1], -7) : first;
+      // Rates stored by an older version are a day off all summer: until `ratesOk` says otherwise they are loaded whole, once.
+      const from = have.length && have[0] <= C.addDays(first, 10) && known.every((x) => x.ok) && (s !== C.FX || meta('ratesOk', false)) ? C.addDays(have[have.length - 1], -7) : first;
       return { symbol: s, from, first, have: have.length > 0, splits: known.map((x) => x.day) };
     });
   }
 
   /** Adds fetched prices to the rows as they are now. Returns what went wrong. */
   function takePrices(list) {
-    const table = priceTable(), errors = [], splits = meta('splits', {}), live = meta('live', {}), was = JSON.stringify(live); let changed = false, split = false;
+    const table = priceTable(), errors = [], splits = meta('splits', {}), live = meta('live', {}), was = JSON.stringify(live); let changed = false, split = false, rates = false;
     list.forEach((g) => {
       const s = g.symbol, old = table[s] || {};
       if (g.why) { errors.push({ symbol: s, why: g.why }); return; }
@@ -1020,7 +1214,10 @@ function Service(io) {
         const known = splits[s] || [];
         splits[s] = known.concat(g.splits.filter((x) => !known.some((y) => y.day === x.day))).map((x) => ({ day: x.day, ratio: x.ratio, ok: true })); split = true;
       }
-      table[s] = Object.assign(old, g.prices); changed = true;
+      // The whole range of rates takes the place of the old rows, which have days that were none. A short answer only adds to them, and the next update asks again.
+      const now = Object.keys(g.prices).sort(), had = Object.keys(old).sort();
+      if (s === C.FX && g.whole && now.length && (!had.length || (now[now.length - 1] >= had[had.length - 1] && now.length >= had.filter((d) => d >= now[0] && C.weekday(d) % 6).length * 0.9 && now[0] <= C.addDays(firstDay(), 10)))) { table[s] = g.prices; rates = true; } else table[s] = Object.assign(old, g.prices);
+      changed = true;
       if (g.live) live[s] = g.live; else if (g.prices[live[s]]) delete live[s];
     });
     if (changed) {
@@ -1030,6 +1227,7 @@ function Service(io) {
     }
     // After the prices: when their write fails, the split is still news at the next update.
     if (split) setMeta('splits', splits);
+    if (rates && !meta('ratesOk', false)) setMeta('ratesOk', true);
     if (JSON.stringify(live) !== was) setMeta('live', live);
     pricePlanned(table);
     return errors;
@@ -1049,6 +1247,7 @@ function Service(io) {
 
   /** The rate of that day, or of the last trading day before it. */
   const fxOn = (day) => { const t = priceTable()[C.FX] || {}, k = Object.keys(t).filter((d) => d <= day).sort(); return k.length ? t[k[k.length - 1]] : latestFx(); };
+  fxOn.knows = (day) => { const t = priceTable()[C.FX] || {}; return Object.keys(t).some((d) => d <= day && d >= C.addDays(day, -10)); };
 
   /* ----- Putting things in ----- */
 
@@ -1103,15 +1302,27 @@ function Service(io) {
   const dayGap = (x, day) => Math.abs(C.daysBetween(x.at.slice(0, 10), day.slice(0, 10)));
 
   const isGroup = (m) => m.jobId.indexOf('+') > 0;
+  /** What came in for this job alone, without the row `but`, and what is still owed. */
+  const partOf = (j, but) => (!j.id ? 0 : C.round(rows('money').reduce((n, m) => (m.jobId === j.id && m !== but && !m.hidden && m.direction === 'in' ? n + m.amount : n), 0))); // a job not stored yet has no id, and money without a job has none either
+  const leftOf = (j) => Math.max(0, C.round(C.dueOf(j) - partOf(j)));
+  /** The client kept 3% back, as the money shows: the job says so from now on. */
+  const taxed = (j, sum) => { if (!j.tax && C.kept3(j.amount, sum)) j.tax = true; };
+  /** The income that a first try of this same request has already stored, before it stopped. */
+  const triedOf = (jobId) => (cur ? rows('money').find((m) => !m.hidden && m.jobId === jobId && m.id.indexOf(cur + '-') === 0) : null);
+  /** Each row once in an undo, as it was before the first change. */
+  const keepIn = (undo, table, r) => { if (!undo.rows.some((x) => x.table === table && x.row.id === r.id)) undo.rows.push(keep(table, r)); };
   /** The income written when a job was closed by hand, if this payment can only be that one. Otherwise the owner is asked. */
   function closedFor(m, when) {
     if (m.direction !== 'in') return null;
-    const several = rows('money').filter((x) => !x.hidden && isGroup(x) && x.source === 'job' && !seenBy(x).length && Math.abs(x.amount - m.amount) < 0.5 && dayGap(x, when) <= 7);
-    if (several.length === 1) return several[0];
-    const jobs = rows('jobs'), fits = C.jobsFor({ id: '', at: when, amount: m.amount }, jobs, rows('money')), who = (m.who || '') + ' ' + (m.note || '');
-    if (fits.length !== 1 || !fits[0].own) return null;
-    const mine = fits[0].j.client, other = jobs.some((j) => j.client && j.client !== mine && C.namesClient(who, j.client));
-    return other && !(mine && C.namesClient(who, mine)) ? null : fits[0].own;
+    const jobs = rows('jobs'), who = (m.who || '') + ' ' + (m.note || ''), clientOf = (x) => (jobs.find((j) => j.id === x.jobId.split('+')[0]) || {}).client;
+    // Money that names another client is not this one's.
+    const right = (mine) => (mine && C.namesClient(who, mine)) || !jobs.some((j) => j.client && j.client !== mine && C.namesClient(who, j.client));
+    const several = (same) => { const l = rows('money').filter((x) => !x.hidden && isGroup(x) && x.source === 'job' && !seenBy(x).length && dayGap(x, when) <= 7 && same(x.amount) && right(clientOf(x))); return l.length === 1 ? l[0] : null; };
+    const exact = several((n) => Math.abs(n - m.amount) < 0.5); if (exact) return exact;
+    const fits = C.jobsFor({ id: '', at: when, amount: m.amount, who: m.who, note: m.note }, jobs, rows('money'));
+    // The client kept 3% although the switch is off, or the other way round.
+    if (!fits.length) return several((n) => C.pays(n, m.amount) || C.pays(m.amount, n));
+    const sure = fits.filter((x) => !x.late); return sure.length === 1 && sure[0].own && right(sure[0].j.client) ? sure[0].own : null;
   }
 
   const categoryOf = (m) => { const c = C.guessCategory((m.who || '') + ' ' + (m.note || '') + ' ' + (m.raw || ''), m.direction, meta('rules', {})); return c === 'อื่นๆ' && C.isPerson(m.who) ? C.TO_PERSON : c; };
@@ -1119,12 +1330,15 @@ function Service(io) {
   function addMoney(m, source, at) {
     const when = at || stamp();
     const same = m.ref && rows('money').find((x) => x.ref === m.ref);
-    if (same) return { row: same, duplicate: true };
+    if (same) {
+      if (AUTO.indexOf(source) >= 0 && seenBy(same).indexOf(source) < 0) { same.seen = seenBy(same).concat(source).join(','); if (m.mail) same.mail = m.mail; if (same.loose && !m.loose) { same.at = when; same.loose = false; } save('money'); }
+      return { row: same, duplicate: true };
+    }
     if (AUTO.indexOf(source) >= 0) {
       // One payment can be told by a slip, a bank alert, a mail and the owner. Each teller is counted once per row,
-      // so a second alert of the same amount is a second payment.
+      // so a second alert of the same amount is a second payment. Two numbers that differ are two payments, unless the minute is the same: a digit read from a picture can be wrong.
       const gap = (x) => Math.abs(Date.parse(x.at + ':00Z') - Date.parse(when + ':00Z'));
-      const open = rows('money').filter((x) => x.direction === m.direction && seenBy(x).indexOf(source) < 0 && !(m.ref && x.ref)), like = open.filter((x) => x.amount === m.amount);
+      const open = rows('money').filter((x) => x.direction === m.direction && seenBy(x).indexOf(source) < 0 && !(m.ref && x.ref && gap(x) > 60e3)), like = open.filter((x) => x.amount === m.amount);
       // A slip whose time could not be read is the same payment if the day fits.
       const told = like.filter((x) => seenBy(x).length && (gap(x) < 10 * 60e3 || ((x.loose || m.loose) && dayGap(x, when) === 0))).sort((a, b) => gap(a) - gap(b))[0];
       const byHand = (x) => !seenBy(x).length && !x.hidden;
@@ -1156,51 +1370,120 @@ function Service(io) {
   function settle(j, was, undo, how) {
     how = how || {};
     // A payment for several rounds follows when one of them changes or goes. What the bank told keeps its amount.
-    const group = was.paid && rows('money').find((m) => !m.hidden && isGroup(m) && m.jobId.split('+').indexOf(j.id) >= 0);
+    const groups = was.paid ? rows('money').filter((m) => !m.hidden && isGroup(m) && m.jobId.split('+').indexOf(j.id) >= 0) : [];
+    // What was written by hand gives way first; it can stand beside a payment that did not cover all of them.
+    const group = groups.find((m) => !seenBy(m).length) || groups[0];
     if (group) {
-      const ids = group.jobId.split('+'), out = !j.paid || j.hidden, hand = !seenBy(group).length, diff = C.dueOf(was) - (out ? 0 : C.dueOf(j));
+      const ids = group.jobId.split('+'), out = !j.paid || j.hidden, hand = !seenBy(group).length, diff = C.dueOf(was) - (out ? partOf(j) : C.dueOf(j));
       if (!out && (!hand || !diff)) return '';
-      undo.rows.push(keep('money', group)); if (hand) group.amount = C.round(group.amount - diff);
-      if (out) { group.jobId = ids.filter((id) => id !== j.id).join('+'); if (hand && (!group.jobId || group.amount <= 0)) group.hidden = true; }
+      keepIn(undo, 'money', group); if (hand) group.amount = C.round(group.amount - diff);
+      if (out) groups.filter((m) => m !== group).forEach((m) => { keepIn(undo, 'money', m); m.jobId = m.jobId.split('+').filter((id) => id !== j.id).join('+'); });
+      if (out) { group.jobId = ids.filter((id) => id !== j.id).join('+'); if (hand && (!group.jobId || group.amount <= 0)) group.hidden = true; rows('money').forEach((m) => { if (m.jobId === j.id && !m.hidden) { keepIn(undo, 'money', m); m.jobId = ''; } }); }
       save('money'); return '';
     }
     const linked = rows('money').filter((m) => m.jobId === j.id && !m.hidden), own = linked.find((m) => m.source === 'job' && !seenBy(m).length);
-    const touch = (m, v) => { undo.rows.push(keep('money', m)); Object.assign(m, v); };
+    const touch = (m, v) => { keepIn(undo, 'money', m); Object.assign(m, v); };
     let said = '';
-    if (!j.paid || j.hidden) linked.forEach((m) => touch(m, m === own ? { hidden: true } : { jobId: '' }));
-    else if (how.moneyId) {
+    if (j.hidden || (!j.paid && was.paid)) linked.forEach((m) => touch(m, m === own ? { hidden: true } : { jobId: '' }));
+    else if (!j.paid) {
+      // Still open, with a part received: a lower price or the 3% can mean that nothing is missing any more.
+      const sum = partOf(j); if (C.paidOff(j, sum)) { taxed(j, sum); Object.assign(j, { paid: true, done: '1', paidAt: lastPaid(j) }); said = ' รับเงินครบแล้ว'; if (j.amount !== was.amount) note1('shut', [j.id], undo); }
+    } else if (was.paid && was.amount !== j.amount && how.moneyId === undefined && how.income === undefined && (meta('shut', []).indexOf(j.id) >= 0) && linked.length && !own && !C.paidOff(j, partOf(j))) {
+      // Only the wrong price had closed it.
+      Object.assign(j, { paid: false, paidAt: '' }); said = partSaid(j, partOf(j)); note1('shut', [], undo); setMeta('shut', meta('shut', []).filter((x) => x !== j.id));
+    } else if (how.moneyId) {
       const m = find('money', how.moneyId);
       if (m.direction !== 'in' || (m.jobId && m.jobId !== j.id)) throw new Error('เงินก้อนนี้ใช้กับงานอื่นไปแล้ว');
-      if (own && own !== m) touch(own, { hidden: true });
-      touch(m, { jobId: j.id, category: 'ค่างาน', noMatch: false }); j.paidAt = m.at.slice(0, 10); said = ' จับคู่กับเงินเข้า ' + baht(m.amount);
+      // With `rest`, the row a first try of this request wrote is that rest.
+      if (own && own !== m && !(how.rest && own === triedOf(j.id))) touch(own, { hidden: true });
+      touch(m, { jobId: j.id, category: 'ค่างาน', noMatch: false }); const sum = partOf(j);
+      // `all`: the owner says that nothing more will come. A job without a price has nothing missing.
+      if (was.paid || how.all || !j.amount || C.paidOff(j, sum)) { taxed(j, sum); j.paidAt = m.at.slice(0, 10); said = ' จับคู่กับเงินเข้า ' + baht(m.amount); }
+      else if (how.rest) said = ' จับคู่กับเงินเข้า ' + baht(m.amount) + ' เพิ่มรายรับ ' + baht(byHand([j], leftOf(j), undo).amount);
+      else { j.paid = false; j.paidAt = ''; said = partSaid(j, m.amount); }
     } else if (own) {
       // Follow the job only where the owner has not written something else.
-      const v = {}, tax = (n) => C.round(n * 0.97);
-      if (j.amount !== was.amount || !!j.tax !== !!was.tax) { if (!j.amount) v.hidden = own.amount === C.dueOf(was); else if (own.amount === C.dueOf(was)) v.amount = C.dueOf(j); else if (own.amount === was.amount) v.amount = j.amount; else if (own.amount === tax(was.amount)) v.amount = tax(j.amount); }
+      // Parts that came in before are not in this row.
+      const v = {}, before = partOf(j, own), tax = (n) => C.round(n * 0.97), rest = (n) => C.round(n - before);
+      if (j.amount !== was.amount || !!j.tax !== !!was.tax) { if (!j.amount) v.hidden = own.amount === rest(C.dueOf(was)); else if (own.amount === rest(C.dueOf(was))) v.amount = rest(C.dueOf(j)); else if (own.amount === rest(was.amount)) v.amount = rest(j.amount); else if (own.amount === rest(tax(was.amount))) v.amount = rest(tax(j.amount)); if (v.amount <= 0) { delete v.amount; v.hidden = true; } }
       if (j.title !== was.title && own.note === was.title) v.note = j.title;
       if (j.client !== was.client && own.who === was.client) v.who = j.client;
       if (j.paidAt !== was.paidAt && own.at.slice(0, 10) === was.paidAt) v.at = j.paidAt + own.at.slice(10);
       if (how.income !== undefined) v.amount = amountOf(how.income, true);
       if (Object.keys(v).length) touch(own, v);
-    } else if (!linked.length && j.amount && (!was.paid || !was.amount)) {
-      // Money that fits is already on record: the owner says whether it is this, so that it is not counted twice.
-      if (how.income === undefined && waitingFor(j).length) throw ASK;
-      const m = { id: uid(), at: j.paidAt + (j.paidAt === today() ? stamp().slice(10) : 'T12:00'), direction: 'in', amount: how.income === undefined ? C.dueOf(j) : amountOf(how.income, true), who: j.client, note: j.title, category: 'ค่างาน', source: 'job', jobId: j.id, noMatch: false, hidden: false, ref: '', seen: '', loose: false };
-      rows('money').push(m); undo.added = undo.added || {}; undo.added.money = (undo.added.money || []).concat(m.id); said = ' เพิ่มรายรับ ' + baht(m.amount);
+    } else if (j.amount && (linked.length ? !was.paid && leftOf(j) >= 1 : !was.paid || !was.amount)) {
+      const with1 = how.income === undefined && back(j, undo); if (with1) { j.paidAt = with1.at.slice(0, 10); save('money'); return ' อยู่ในเงินเข้า ' + baht(with1.amount) + ' แล้ว'; }
+      askFirst([j], how, undo);
+      const m = { id: uid(), at: j.paidAt + (j.paidAt === today() ? stamp().slice(10) : 'T12:00'), direction: 'in', amount: how.income === undefined ? leftOf(j) : amountOf(how.income, true), who: j.client, note: j.title, category: 'ค่างาน', source: 'job', jobId: j.id, noMatch: false, hidden: false, ref: '', seen: '', loose: false };
+      rows('money').push(m); if (how.income !== undefined) taxed(j, partOf(j)); undo.added = undo.added || {}; undo.added.money = (undo.added.money || []).concat(m.id); said = ' เพิ่มรายรับ ' + baht(m.amount);
     }
     save('money');
     return said;
   }
 
   const ASK = new Error('ask');
-  /** Income without a job, whole or 3% less, from 45 days before the job until today. Also what was once answered "no". */
-  const waitingFor = (j) => shown('money').filter((m) => m.direction === 'in' && !m.jobId && m.category !== 'ย้ายเงินตัวเอง' && C.pays(j.amount, m.amount) && C.daysBetween(j.date, m.at.slice(0, 10)) > -45 && m.at.slice(0, 10) <= today());
+  /** Income of these jobs that no bank told of, written down because the owner says so. */
+  function byHand(L, amount, undo, at) {
+    const day = at || today(), tried = triedOf(L.map((j) => j.id).join('+')); undo.added = undo.added || {};
+    if (tried) { undo.added.money = (undo.added.money || []).concat(tried.id); return tried; }
+    const m = { id: uid(), at: day + (day === today() ? stamp().slice(10) : 'T12:00'), direction: 'in', amount, who: L[0].client, note: L[0].title, category: 'ค่างาน', source: 'job', jobId: L.map((j) => j.id).join('+'), noMatch: false, hidden: false, ref: '', seen: '', loose: false };
+    rows('money').push(m); undo.added.money = (undo.added.money || []).concat(m.id); return m;
+  }
+  /** Remembers ids under a key of the settings, the newest last. */
+  function note1(key, ids, undo) { const was = meta(key, []); undo.meta = Object.assign({}, undo.meta); if (undo.meta[key] === undefined) undo.meta[key] = was; setMeta(key, was.filter((x) => ids.indexOf(x) < 0).concat(ids).slice(-300)); }
+  /**
+   * Income tied to nothing that may be the money of these jobs, the likeliest first. Without this question it would be counted twice.
+   * Whole or less 3%, and anything from the client by name, from 45 days before the job on. Any other money only since the job, within 90 days, and when it is
+   * likely: not from another client, not what another open job waits for, not from somebody the owner has already said no to, and neither small change nor far too much.
+   */
+  function offers(L, strict) {
+    const day = today(), said = meta('notFor', []), price = C.round(L.reduce((n, j) => n + j.amount, 0)), have = C.round(L.reduce((n, j) => n + partOf(j), 0)), left = C.round(L.reduce((n, j) => n + leftOf(j), 0));
+    if (!price) return [];
+    const from = L.map((j) => j.date).sort()[0], client = (L.find((j) => j.client) || {}).client || '', ids = L.map((j) => j.id), others = rows('jobs').filter((j) => !j.hidden && ids.indexOf(j.id) < 0), who = (m) => ((m.who || '') + ' ' + (m.note || '')).trim();
+    // Who has paid for work before pays for the same client again; who never did and got a "no" is a friend.
+    const no = {}, pays4 = {}; said.forEach((x) => { const m = rows('money').find((r) => r.id === x.split('>')[1]); if (m && who(m)) no[who(m)] = 1; });
+    shown('money').forEach((m) => { if (m.direction !== 'in' || !m.jobId || !m.who || !seenBy(m).length) return; const j = rows('jobs').find((y) => y.id === m.jobId.split('+')[0]); if (j) (pays4[who(m)] = pays4[who(m)] || {})[j.client || ''] = 1; });
+    return shown('money').filter((m) => C.isIncome(m) && !m.jobId && m.at.slice(0, 10) <= day && !ids.some((id) => said.indexOf(id + '>' + m.id) >= 0)).map((m) => {
+      const at = m.at.slice(0, 10), after = C.daysBetween(from, at), named = !!client && C.namesClient(who(m), client), fits = C.pays(price, have + m.amount) || (have > 0 && Math.abs(left - m.amount) < 1);
+      const its = () => others.some((j) => !j.paid && j.amount > 0 && C.pays(j.amount, partOf(j) + m.amount) && C.daysBetween(j.date, at) > -45 && (named ? C.namesClient(who(m), j.client) : !pays4[who(m)] || pays4[who(m)][j.client]));
+      const likely = () => after >= 0 && C.daysBetween(at, day) <= 90 && (pays4[who(m)] ? !!pays4[who(m)][client] : !no[who(m)]) && m.amount >= left * 0.25 && m.amount <= left * 1.5 && !others.some((j) => j.client && j.client !== client && C.namesClient(who(m), j.client));
+      return after > -45 && (fits || (!m.noMatch && !its() && (strict ? named && left - m.amount >= 1 : named || likely()))) ? { m, named, off: fits ? 0 : Math.abs(m.amount - left), part: !fits && left - m.amount >= 1 } : null;
+    }).filter(Boolean).sort((a, b) => b.named - a.named || a.off - b.off || (a.m.at < b.m.at ? 1 : -1)).slice(0, 5);
+  }
+  const offered = (l) => l.map((x) => ({ id: x.m.id, at: x.m.at, amount: x.m.amount, who: x.m.who || x.m.note, part: x.part }));
+  /** Asks, unless the owner has answered: `none` is "none of these", which is kept, and an `income` is an answer too. */
+  function askFirst(L, how, undo) {
+    if (how.asked) return;
+    if (how.none) {
+      const l = offers(L), said = Array.isArray(how.none) ? l.filter((x) => how.none.indexOf(x.m.id) >= 0) : l;
+      if (said.length < l.length) { ASK.money = offered(l); throw ASK; } // came in after the list was shown
+      if (l.length) note1('notFor', [].concat.apply([], L.map((j) => l.map((x) => j.id + '>' + x.m.id))), undo);
+    } else if (how.income === undefined) { const l = offers(L); if (l.length) { ASK.money = offered(l); throw ASK; } }
+  }
+  /** A round that was taken out of a payment for several and is closed again: the payment still holds its share, so nothing new came in. */
+  function back(j, undo) {
+    if (!j.proj || rows('money').some((m) => m.jobId === j.id && !m.hidden)) return null;
+    const m = rows('money').find((x) => {
+      if (x.hidden || x.direction !== 'in' || !x.jobId || !seenBy(x).length) return false;
+      const l = x.jobId.split('+').map((id) => rows('jobs').find((y) => y.id === id)); if (!l.every((y) => y && y.proj === j.proj && y.paid)) return false;
+      const over = x.amount - l.reduce((n, y) => n + y.amount, 0); return over > 0 ? C.pays(j.amount, over) || over > j.amount || Math.abs((x.amount / 0.97) - l.reduce((n, y) => n + y.amount, 0) - j.amount) < 1 : false;
+    });
+    if (m) { keepIn(undo, 'money', m); m.jobId += '+' + j.id; } return m;
+  }
+  const lastPaid = (j) => rows('money').filter((m) => m.jobId === j.id && !m.hidden && m.direction === 'in').map((m) => m.at.slice(0, 10)).sort().pop() || today();
+  const partSaid = (j, n) => ' รับแล้ว ' + baht(n) + ' เหลืออีก ' + baht(leftOf(j));
+  /** A payment of this job was changed or removed. `before`: what the job had received until then. A job with one payment stays as the owner closed it. */
+  function refit(m, before, undo) {
+    const j = m.jobId && !isGroup(m) && rows('jobs').find((x) => x.id === m.jobId && !x.hidden); if (!j || !j.amount) return;
+    const now = partOf(j), others = rows('money').some((x) => x !== m && x.jobId === j.id && !x.hidden);
+    if (!j.paid && C.paidOff(j, now)) { keepIn(undo, 'jobs', j); Object.assign(j, { paid: true, done: '1', paidAt: lastPaid(j) }); save('jobs'); } else if (j.paid && others && C.paidOff(j, before) && !C.paidOff(j, now)) { keepIn(undo, 'jobs', j); Object.assign(j, { paid: false, paidAt: '' }); save('jobs'); }
+  }
 
   /** A calendar or mail job that says it is paid. When a payment that fits is waiting, the owner is asked instead. */
   function bornPaid(j) {
     const day = today(); j.done = '1'; j.paid = false; j.paidAt = '';
-    if (waitingFor(j).length) return;
-    const was = Object.assign({}, j); j.paid = true; j.paidAt = j.date < day ? j.date : day; settle(j, was, { rows: [] });
+    if (offers([j], true).length) return;
+    const was = Object.assign({}, j); j.paid = true; j.paidAt = j.date < day ? j.date : day; settle(j, was, { rows: [] }, { asked: true });
   }
 
   function addJob(j, source, srcId) {
@@ -1268,6 +1551,9 @@ function Service(io) {
 
   function ingest(input) {
     const sent = String(input.text || '').trim();
+    if (['photos', 'bank', 'line'].indexOf(input.source) >= 0) hear(input.source);
+    // A day without pictures: the shortcut has run all the same.
+    if (!sent && input.source === 'photos') return { message: 'วันนี้ไม่มีรายการใหม่' };
     if (!sent) throw new Error('ไม่มีข้อความส่งมา');
     if (input.source === 'photos') return photos(sent);
     const text = withoutCode(sent); if (!text) return { message: 'ข้อความนี้มีรหัส OTP แอปจึงไม่บันทึก' };
@@ -1370,10 +1656,11 @@ function Service(io) {
   /* ----- Google Calendar and Gmail ----- */
 
   function takeCalendar(events) {
-    let changed = false;
+    let changed = false; const gone = lost('jobs', 'srcId');
     events.forEach((e) => {
       // Our own reminders are not jobs.
       if (/^(?:DCA\b|ทวงเงิน:)/i.test(e.title)) return;
+      if (gone.indexOf(e.id) >= 0) return;
       if (!C.JOB_WORDS.test(e.title) && !/งาน|work|job|freelance|ลูกค้า/i.test(e.calendar)) return;
       const p = C.parseJob(e.title, e.day), more = !p.amount && C.sureAmount((e.description || '').replace(/<[^>]*>/g, ' ').split('\n').filter((l) => /บาท|฿|THB|บ\./i.test(l)).join('\n'));
       if (more) p.amount = more.n;
@@ -1414,12 +1701,14 @@ function Service(io) {
     const seen = meta('mailSeen', []), had = seen.length, bad = [];
     const take = (m) => {
       // A row that holds this mail says it was taken, also when the list of seen mails could not be stored.
-      if (rows('money').concat(rows('inbox')).some((x) => x.mail === m.id)) return;
+      if (rows('money').concat(rows('inbox')).some((x) => x.mail === m.id) || lost('money', 'mail').concat(lost('inbox', 'mail')).indexOf(m.id) >= 0) return;
       // Of a quote only the subject, the client and the total are kept.
       const quote = m.kind === 'quote', whole = quote ? m.subject || '-' : (m.subject || '') + '\n' + (m.body || '');
       // Subject and body apart as well: put together, the end of the subject can make a code look like an amount or an account.
       if (!withoutCode(whole, quote ? [] : [m.subject, m.body])) return;
       const body = quote ? '' : C.safeText(m.body || ''), text = C.mailText(m.subject, body, 1500), id = m.id;
+      // The search in Gmail also finds a name that only looks like the bank's. Such a mail is never booked by itself: it waits, with its address.
+      if (!quote && m.from && !KNOWN[m.kind].test(m.from)) { if (C.moneyIn(text)) toInbox(text + '\nผู้ส่ง: ' + String(m.from).slice(-80), 'mail', false, stamp(m.at), false, id); return; }
       if (m.kind === 'dime') {
         const r = C.parseDime(body, fxOn, C.bkkDay(m.at));
         if (r.trades.length || r.left.length) takeDime(r, 'mail'); else if (/ยืนยันการ(?:ซื้อ|ขาย)|confirmation|รายการซื้อขาย|order/i.test(m.subject)) toInbox(text, 'mail', false, stamp(m.at), false, id);
@@ -1427,9 +1716,11 @@ function Service(io) {
         else if (!r.skipped) { const b = C.readMail(m.subject, body); keepText(b.row ? { doubt: true } : b, text, 'mail', stamp(m.at), id); }
       } else if (m.kind === 'bank') {
         const b = C.readMail(m.subject, body);
-        if (b.row) addMoney(Object.assign({ raw: text.slice(0, 300), mail: id }, b.row), 'mail', stamp(m.at)); else if (!NOTICE.test(m.subject || '')) keepText(b, text, 'mail', stamp(m.at), id);
+        // The time printed in it counts: a payment just before midnight is told after it.
+        const f = b.row ? C.mailFacts(body, stamp(m.at)) : {};
+        if (b.row) addMoney(Object.assign({ raw: text.slice(0, 300), mail: id, ref: f.ref, loose: f.loose }, b.row), 'mail', f.at || stamp(m.at)); else if (!NOTICE.test(m.subject || '')) keepText(b, text, 'mail', stamp(m.at), id);
       } else if (m.kind === 'quote') {
-        if (rows('jobs').some((j) => j.srcId === m.id)) return;
+        if (rows('jobs').some((j) => j.srcId === m.id) || lost('jobs', 'srcId').indexOf(m.id) >= 0) return;
         const title = C.stripRe(m.subject).slice(0, 80), client = String(m.to || '').trim(), amount = totalOf(m.body), reply = title !== String(m.subject).trim();
         // An invoice asks for money: a job. A quote is only an offer until the owner says the client agreed.
         if (/ใบเสนอ|quotation/i.test(title) || !/ใบแจ้งหนี้|invoice/i.test(title)) { quoteWaits(title, client, amount, stamp(m.at)); return; }
@@ -1472,23 +1763,42 @@ function Service(io) {
     return last && folio.holdings.some((h) => live[h.symbol] === last.d) ? last.d : '';
   }
 
+  /** When each source last delivered, and whether that is too long ago. What was never used has no entry, so nobody is told to look after it. */
+  function sources(table, folio) {
+    const day = today(), h = meta('heard', {}), was = meta('refresh', null), out = {}, b = meta('backup', null);
+    const told = (k, at, most) => { if (at) { const days = C.daysBetween(C.bkkDay(at), day); out[k] = { at, days, late: !!most && days > most }; } };
+    told('photos', h.photos, 3); told('mail', h.mail || (was && was.mailAt), 3); told('bank', h.bank); told('line', h.line);
+    // The oldest last price of a group. Weekends and holidays are not late; the price of a fund is always published days later.
+    const priced = (k, list, most) => { if (!list.length) return; const l = list.map((s) => ({ s, d: Object.keys(table[s] || {}).sort().pop() || '' })), old = l.map((x) => x.d).sort()[0], late = l.filter((x) => !x.d || C.daysBetween(x.d, day) > most).map((x) => x.s); out[k] = { day: old, days: old ? C.daysBetween(old, day) : null, late: late.length > 0, symbols: late }; };
+    const held = (kind) => folio.holdings.filter((x) => x.kind === kind).map((x) => x.symbol);
+    priced('stocks', held('us'), 5); priced('funds', held('fund'), 10); if (folio.holdings.length) priced('rate', [C.FX], 5);
+    if (b) told('backup', b.at, 40);
+    return out;
+  }
+
   function snapshot() {
     oldQuotes();
     const day = today(), all = shown('money'), trades = rows('trades');
     const table = priceTable(), folio = C.buildPortfolio(trades, table, meta('splits', {})), skips = meta('skips', []), p = plan();
     const dca = C.planDca(p, folio.holdings, trades, day, skips), got = {};
-    all.forEach((m) => { if (m.jobId && !isGroup(m)) got[m.jobId] = C.round((got[m.jobId] || 0) + m.amount); });
-    const jobs = shown('jobs').map((j) => Object.assign({}, j, { due: C.dueOf(j), state: stateOf(j, day), age: C.daysBetween(j.date, day) }, j.paid && got[j.id] ? { got: got[j.id] } : {}));
+    all.forEach((m) => { if (!m.jobId || m.direction !== 'in') return; if (!isGroup(m)) got[m.jobId] = C.round((got[m.jobId] || 0) + m.amount); });
+    // One payment for several rounds: each has its share, so that the rounds add up to what really came.
+    const byId = {}, share = {}; shown('jobs').forEach((j) => { byId[j.id] = j; });
+    all.forEach((m) => { if (!m.jobId || m.direction !== 'in' || !isGroup(m)) return; const l = m.jobId.split('+').filter((id) => byId[id]), w = l.map((id) => Math.max(0.01, C.dueOf(byId[id]) - (got[id] || 0))), sumW = w.reduce((n, x) => n + x, 0); let at = 0; l.forEach((id, i) => { const next = at + w[i]; share[id] = C.round((share[id] || 0) + C.round(m.amount * next / sumW) - C.round(m.amount * at / sumW)); at = next; }); });
+    // `got` is all that came in for a paid job. An open one has `left`, what is still owed, and `part` when some of it came in.
+    const jobs = shown('jobs').map((j) => { const due = C.dueOf(j), have = got[j.id]; return Object.assign({}, j, { due, state: stateOf(j, day), age: C.daysBetween(j.date, day) }, !j.paid ? { left: Math.max(0, C.round(due - (have || 0))) } : have || share[j.id] ? { got: C.round((have || 0) + (share[j.id] || 0)) } : {}, !j.paid && have ? { part: have } : {}); });
     // Three whole months; older ones are asked for when opened (action `month`).
     const moneyFrom = C.addDays(C.addDays(day.slice(0, 7) + '-01', -1).slice(0, 7) + '-01', -1).slice(0, 7), first = all.map((m) => m.at.slice(0, 7)).sort()[0] || day.slice(0, 7);
     const known = Object.keys(C.ASSETS).concat(trades.map((t) => t.symbol)).filter((s, i, a) => a.indexOf(s) === i && s !== 'KKPUS500-UH');
+    const matches = C.matchJobs(newestFirst(all), jobs, rows('money'));
     const rounds = (skipped) => C.missedRounds(p, trades, skips, day, dca.rows, rows('money'), skipped);
     return {
       market: C.usMarket(io.now()), today: day, now: new Date(io.now()).toISOString(), folio, dca, plan: p, symbols: known.map((s) => ({ symbol: s, name: C.assetInfo(s).name })),
       trades: trades.slice().sort((a, b) => (a.at < b.at ? 1 : -1)), jobs, projects: shown('projects'), money: newestFirst(all.filter((m) => m.at.slice(0, 7) >= moneyFrom)), moneyFrom, moneyFirst: first,
       // Income not yet tied to a job, of any age, to choose from when a job is closed.
       free: newestFirst(all.filter((m) => m.direction === 'in' && !m.jobId && m.category !== 'ย้ายเงินตัวเอง')).map((m) => ({ id: m.id, at: m.at, amount: m.amount, who: m.who || m.note })),
-      inbox: shown('inbox').filter((x) => !x.skip || x.skip >= C.addDays(day, -30)).reverse().map((x) => Object.assign({}, x, x.skip ? { text: x.text.slice(0, 600) } : {}, x.source === 'line' || x.source === 'quote' ? { found: foundIn(x) } : seenIn(x))), spark: sparks(table, folio.holdings), rounds: rounds(false), skipped: rounds(true), matches: C.matchJobs(newestFirst(all), jobs, rows('money')), noSpend: NO_SPEND, codes: meta('codes', []).filter((d) => d >= C.addDays(day, -30)).length, live: liveDay(folio), sorted: Object.keys(meta('rules', {})), refresh: meta('refresh', null), settings: meta('settings', {})
+      inbox: shown('inbox').filter((x) => !x.skip || x.skip >= C.addDays(day, -30)).reverse().map((x) => Object.assign({}, x, x.skip ? { text: x.text.slice(0, 600) } : {}, x.source === 'line' || x.source === 'quote' ? { found: foundIn(x) } : seenIn(x))), spark: sparks(table, folio.holdings), rounds: rounds(false), skipped: rounds(true), matches, parts: C.matchParts(newestFirst(all), jobs, rows('money'), matches), years: C.yearBook(jobs, all, trades, folio.sales), noSpend: NO_SPEND, codes: meta('codes', []).filter((d) => d >= C.addDays(day, -30)).length, live: liveDay(folio), sorted: Object.keys(meta('rules', {})), refresh: meta('refresh', null), settings: meta('settings', {}),
+      sources: sources(table, folio), sheet: meta('sheet', ''), backup: meta('backup', null), faults: faults()
     };
   }
 
@@ -1511,7 +1821,7 @@ function Service(io) {
       // Of a long job the first round that is due speaks for the others.
       if (j.proj && l.findIndex((x) => x.proj === j.proj) !== i) { j.nudged = true; save('jobs'); return; }
       const who = j.client && j.title.indexOf(j.client) < 0 ? ' ' + j.client : '';
-      tell.push({ mark: j.id, day: morning, title: 'ทวงเงิน: ' + j.title + who + (j.amount ? ' ' + baht(j.amount) : ''), text: 'ค้างรับ ' + C.daysBetween(j.date, day) + ' วัน ถ้าได้เงินแล้ว กด “รับเงินแล้ว” ใน DooTang' });
+      tell.push({ mark: j.id, day: morning, title: 'ทวงเงิน: ' + j.title + who + (j.amount ? ' ' + baht(leftOf(j)) : ''), text: 'ค้างรับ ' + C.daysBetween(j.date, day) + ' วัน ถ้าได้เงินแล้ว กด “รับเงินแล้ว” ใน DooTang' });
       j.nudged = true; save('jobs');
     });
   }
@@ -1521,7 +1831,8 @@ function Service(io) {
     const problems = net.problems.slice(), was = meta('refresh', null); let errors = [];
     const run = (name, f) => { try { f(); return true; } catch (e) { problems.push({ symbol: name, why: String(e.message || e).slice(0, 160) }); return false; } };
     if (only !== 'mail') run('ราคา', () => { errors = takePrices(net.prices); });
-    if (daily) { if (tidyInbox()) save('inbox'); if (net.events) run('ปฏิทิน', () => takeCalendar(net.events)); if (net.mails && run('อีเมล', () => takeMail(net.mails)) && net.mails.all) setMeta('mailAll', today()); run('เตือน DCA', () => remind(tell)); run('เตือนทวงเงิน', () => remindUnpaid(tell)); }
+    if (daily) { if (tidyInbox()) save('inbox'); if (net.events) run('ปฏิทิน', () => takeCalendar(net.events)); if (net.mails && run('อีเมล', () => takeMail(net.mails)) && net.mails.all) setMeta('mailAll', today()); if (net.mails && !problems.some((x) => x.symbol === 'อีเมล')) hear('mail'); run('เตือน DCA', () => remind(tell)); run('เตือนทวงเงิน', () => remindUnpaid(tell)); }
+    if (io.sheetUrl) { const url = io.sheetUrl(); if (meta('sheet', '') !== url) setMeta('sheet', url); }
     // Each part leaves the other's time and troubles as they were.
     const at = new Date(io.now()).toISOString(), late = ['ปฏิทิน', 'อีเมล', 'เตือน DCA', 'เตือนทวงเงิน'], old = (was && was.errors || []).filter((e) => (late.indexOf(e.symbol) >= 0) !== (only === 'mail'));
     setMeta('refresh', { at: only === 'mail' && was ? was.at : at, mailAt: only === 'prices' ? was && was.mailAt : at, errors: errors.concat(problems, only ? old : []) });
@@ -1555,15 +1866,26 @@ function Service(io) {
 
   let kept = []; // payments the bank confirmed after the change that is now undone
 
+  /** Rows of the sheet that cannot be read, in words. */
+  const faults = () => (io.faults ? io.faults() : []).slice(0, 20).map((x) => (x.text ? x : Object.assign({}, x, { text: 'แท็บ ' + x.tab + ' แถว ' + x.row + ' ช่อง ' + x.col + (x.value ? ' อ่านไม่ได้: ' + x.value : ' ว่างอยู่') })));
+
+  /** One table as text for Excel and Numbers. A text that would be taken for a formula gets a ' in front. */
+  const csv = (t) => { const cols = Object.keys(TABLES[t]), cell = (k, x) => { const s = x === undefined || x === null || x === false ? '' : x === true ? 'yes' : String(x), v = TABLES[t][k] === 's' && /^[=+\-@\t]/.test(s) ? "'" + s : s; return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }; return '\ufeff' + [cols.join(',')].concat(rows(t).map((r) => cols.map((k) => cell(k, r[k])).join(','))).join('\r\n') + '\r\n'; };
+
   /** All rows the phone needs to work by itself. */
   function tables() {
     oldQuotes(); const prices = {}, m = {}; rows('prices').forEach((r) => { (prices[r.symbol] = prices[r.symbol] || {})[r.day] = r.close; });
     rows('meta').forEach((r) => { if (r.key !== 'mailSeen') m[r.key] = r.value; });
-    return { v: VERSION, now: new Date(io.now()).toISOString(), trades: rows('trades'), money: rows('money'), jobs: rows('jobs'), projects: rows('projects'), inbox: shown('inbox').map((x) => (x.skip ? Object.assign({}, x, { text: x.text.slice(0, 600) }) : x)), prices, meta: m };
+    // `can`: what this version answers to, so that the app offers nothing that would be refused.
+    const all = { v: VERSION, can: Object.keys(actions), now: new Date(io.now()).toISOString(), trades: rows('trades'), money: rows('money'), jobs: rows('jobs'), projects: rows('projects'), inbox: shown('inbox').map((x) => (x.skip ? Object.assign({}, x, { text: x.text.slice(0, 600) }) : x)), prices, meta: m };
+    // Last, when every tab has been read.
+    all.faults = faults(); return all;
   }
 
   const actions = {
     snapshot: () => ({}),
+    /** Everything, to keep or to hand on: one file for each table, and one with all of them. Changes nothing, and works on the phone too. */
+    export: () => ({ files: ['trades', 'money', 'jobs', 'projects', 'inbox'].map((t) => ({ name: 'dootang-' + t + '.csv', type: 'text/csv', text: csv(t) })).concat({ name: 'dootang-' + today() + '.json', type: 'application/json', text: JSON.stringify(Object.keys(TABLES).filter((t) => t !== 'log').reduce((o, t) => { o[t] = rows(t); return o; }, { v: VERSION })) }) }),
     ingest,
     /** `only`: 'prices' is what the owner waits for; 'mail' (mail and calendar) follows quietly. Without it, both. Once everything old was read, only the last days of mail are looked through. */
     refresh: (a) => { const all = meta('mailAll', ''); return { job: Object.assign({ prices: a.only === 'mail' ? [] : wantPrices() }, a.only === 'prices' ? {} : { daily: true, seen: meta('mailSeen', []), days: all ? Math.min(100, Math.max(3, C.daysBetween(today(), all) + 3)) : 100 }) }; },
@@ -1597,13 +1919,40 @@ function Service(io) {
     },
     /** Several rounds paid in one go: one income, or the payment `moneyId` that already came in. */
     lapPaid: (a) => {
-      const undo = { rows: [], added: {} }, L = (a.ids || []).map((id) => find('jobs', id)).filter((j) => !j.paid), sum = C.round(L.reduce((n, j) => n + C.dueOf(j), 0)), ids = L.map((j) => j.id).join('+');
+      const undo = { rows: [], added: {} }, A = (a.ids || []).map((id) => find('jobs', id)), L = A.filter((j) => !j.paid), sum = C.round(L.reduce((n, j) => n + leftOf(j), 0)), ids = L.map((j) => j.id).join('+');
+      // The first try was stored and only its answer was lost, or it stopped after the money: that money is this one.
+      const key = A.map((j) => j.id).join('+'), told = a.moneyId ? rows('money').find((m) => !m.hidden && m.id === a.moneyId && key && m.jobId === key) : triedOf(key);
+      if (!L.length && told) return { message: 'รับเงินแล้ว ' + baht(told.amount) };
+      // Closed by hand before, and now the bank's own row is here: it takes over.
+      const hand = !L.length && a.moneyId && rows('money').find((m) => !m.hidden && m.jobId === key && m.source === 'job' && !seenBy(m).length);
+      if (hand) {
+        const m = find('money', a.moneyId); if (m.direction !== 'in' || m.jobId) throw new Error('เงินก้อนนี้ใช้กับงานอื่นไปแล้ว');
+        [hand, m].forEach((x) => keepIn(undo, 'money', x)); hand.hidden = true; Object.assign(m, { jobId: key, category: 'ค่างาน', noMatch: false });
+        A.forEach((j) => { undo.rows.push(keep('jobs', j)); j.paidAt = m.at.slice(0, 10); }); save('money'); save('jobs'); return { message: 'ใช้ยอดจากธนาคารแทนแล้ว', undo };
+      }
       if (!L.length) throw new Error('เลือกรอบที่ได้เงินก่อน');
       let day = a.paidAt ? dateOf(a.paidAt) : today();
-      if (a.moneyId) { const m = find('money', a.moneyId); if (m.direction !== 'in' || m.jobId) throw new Error('เงินก้อนนี้ใช้กับงานอื่นไปแล้ว'); undo.rows.push(keep('money', m)); Object.assign(m, { jobId: ids, category: 'ค่างาน', noMatch: false }); day = m.at.slice(0, 10); }
-      else if (sum) { const m = { id: uid(), at: day + (day === today() ? stamp().slice(10) : 'T12:00'), direction: 'in', amount: sum, who: L[0].client, note: L[0].title, category: 'ค่างาน', source: 'job', jobId: ids, noMatch: false, hidden: false, ref: '', seen: '', loose: false }; rows('money').push(m); undo.added.money = [m.id]; }
-      L.forEach((j) => { undo.rows.push(keep('jobs', j)); Object.assign(j, { paid: true, done: '1', paidAt: day, edited: true }); });
-      save('money'); save('jobs'); return { message: 'รับเงินแล้ว ' + baht(sum), undo };
+      if (!told && !a.moneyId) {
+        // Rounds that an earlier payment already holds need no new income.
+        const held = L.filter((j) => { const was = keep('jobs', j), m = back(j, undo); if (m) { undo.rows.push(was); Object.assign(j, { paid: true, done: '1', paidAt: m.at.slice(0, 10), edited: true }); } return m; });
+        if (held.length) { save('money'); save('jobs'); const more = L.filter((j) => !j.paid); if (!more.length) return { message: 'รับเงินแล้ว', undo }; const r = actions.lapPaid(Object.assign({}, a, { ids: more.map((j) => j.id) })); return { message: r.message, undo: { rows: undo.rows.concat(r.undo.rows), added: r.undo.added, meta: r.undo.meta } }; }
+        askFirst(L, a, undo);
+      }
+      if (told || a.moneyId) {
+        const m = told || find('money', a.moneyId); if (m.direction !== 'in' || (m.jobId && !told)) throw new Error('เงินก้อนนี้ใช้กับงานอื่นไปแล้ว');
+        undo.rows.push(keep('money', Object.assign({}, m, told ? { jobId: '' } : {}))); Object.assign(m, { jobId: ids, category: 'ค่างาน', noMatch: false }); day = m.at.slice(0, 10);
+      }
+      else if (sum) byHand(L, sum, undo, day);
+      const all = C.round(L.reduce((n, j) => n + j.amount, 0)), less = a.moneyId && C.round(L.reduce((n, j) => n + partOf(j), 0) + (L.length > 1 ? find('money', a.moneyId).amount : 0)), short = a.moneyId ? C.round(all - less) : 0, tax3 = a.moneyId && C.kept3(all, less), lack = !tax3 && short >= 1 ? C.round(L.reduce((n, j) => n + C.dueOf(j), 0) - less) : 0;
+      // The payment did not cover them all: `rest` says that the difference came in another way.
+      const more = a.rest && lack >= 1 ? byHand(L, lack, undo, a.paidAt ? dateOf(a.paidAt) : today()) : null;
+      L.forEach((j) => { undo.rows.push(keep('jobs', j)); if (tax3) j.tax = true; Object.assign(j, { paid: true, done: '1', paidAt: day, edited: true }); });
+      save('money'); save('jobs'); return { message: 'รับเงินแล้ว ' + baht(a.moneyId ? C.round(find('money', a.moneyId).amount + (more ? more.amount : 0)) : sum) + (lack >= 1 && !more ? ' น้อยกว่าราคา ' + baht(lack) : ''), undo };
+    },
+    /** What closing these jobs would ask: income that may be theirs. For a page that shows the choice at once. Changes nothing. */
+    waiting: (a) => {
+      const L = a.ids ? a.ids.map((id) => find('jobs', id)).filter((j) => !j.paid) : a.id && rows('jobs').some((j) => j.id === a.id) ? [Object.assign({}, find('jobs', a.id), pick(a, ['client']), a.amount === undefined ? {} : { amount: amountOf(a.amount, false) }, a.date ? { date: dateOf(a.date) } : {})] : [{ id: '', client: String(a.client || '').trim(), amount: amountOf(a.amount, false), date: dateOf(a.date) }];
+      return { money: L.length ? offered(offers(L)) : [], left: C.round(L.reduce((n, j) => n + leftOf(j), 0)) };
     },
     moneyAdd: (a) => {
       const id = newId(a.id), old = rows('money').find((x) => x.id === id), date = dateOf(a.date), category = String(a.category || '').trim();
@@ -1628,10 +1977,11 @@ function Service(io) {
       if (!j.paid) j.paidAt = ''; else if (a.paidAt || !was.paid) j.paidAt = dateOf(a.paidAt || today());
       const income = settle(j, was, undo, a);
       save('jobs');
+      if (a.paid && !j.paid) return { message: income.trim(), undo };
       return { message: (j.paid && !was.paid ? 'รับเงินแล้ว' : stateOf(was, today()) !== 'unpaid' && stateOf(j, today()) === 'unpaid' ? 'งานเสร็จแล้ว รอรับเงิน' : stateOf(was, today()) !== 'doing' && stateOf(j, today()) === 'doing' ? 'เริ่มงานแล้ว' : 'แก้ไขแล้ว') + income, undo };
     },
     moneySave: (a) => {
-      const m = find('money', a.id), before = m.category, undo = { rows: [keep('money', m)] };
+      const m = find('money', a.id), before = m.category, undo = { rows: [keep('money', m)] }, had = m.jobId ? partOf({ id: m.jobId }) : 0;
       let message = 'แก้ไขแล้ว';
       if (a.direction !== undefined && a.direction !== 'in' && a.direction !== 'out') throw new Error('เลือกก่อนว่าเป็นรายจ่ายหรือรายรับ');
       if (a.amount !== undefined) m.amount = amountOf(a.amount, true);
@@ -1643,12 +1993,12 @@ function Service(io) {
         rows('money').filter((x) => x !== m && x.direction === m.direction && x.category !== a.category && (x.who || x.note).trim() === key).forEach((x) => { undo.rows.push(keep('money', x)); x.category = a.category; });
         message = 'แก้ไขแล้ว ครั้งต่อไปจะอยู่ในหมวด' + catName(a.category);
       }
-      save('money');
+      refit(m, had, undo); save('money');
       return { message, undo };
     },
     /** Everything paid to one name goes to one category, now and from now on. */
     sort: (a) => {
-      const who = String(a.who || '').trim(), category = String(a.category || '').trim(); if (who.length < 2 || !category) throw new Error('เลือกหมวดก่อน');
+      const who = String(a.who || '').trim(), category = String(a.category || '').trim(); if (!who || !category) throw new Error('เลือกหมวดก่อน');
       const rules = meta('rules', {}), undo = { rows: [], meta: { rules: Object.assign({}, rules) } }; rules[who] = category; setMeta('rules', rules);
       const hit = rows('money').filter((x) => !x.hidden && x.direction === 'out' && !x.jobId && (x.who || x.note).trim() === who);
       const moved = hit.filter((x) => x.category !== category); moved.forEach((x) => { undo.rows.push(keep('money', x)); x.category = category; }); save('money');
@@ -1661,9 +2011,23 @@ function Service(io) {
       // Closed by hand in the meantime: the bank's row takes over from the one written then.
       rows('money').filter((x) => x !== m && x.jobId === j.id && x.source === 'job' && !seenBy(x).length && !x.hidden).forEach((x) => { undo.rows.push(keep('money', x)); x.hidden = true; });
       const closed = j.paid; if (m.jobId && m.jobId !== j.id) throw new Error('เงินก้อนนี้ใช้กับงานอื่นไปแล้ว');
-      m.jobId = j.id; m.category = 'ค่างาน'; j.paid = true; j.paidAt = m.at.slice(0, 10); j.done = '1';
+      m.jobId = j.id; m.category = 'ค่างาน'; const sum = partOf(j), whole = closed || a.all || !j.amount || C.paidOff(j, sum);
+      if (whole) { taxed(j, sum); j.paid = true; j.paidAt = m.at.slice(0, 10); j.done = '1'; }
       save('money'); save('jobs');
-      return { message: closed ? 'ใช้ยอดจากธนาคารแทนแล้ว' : 'รับเงินค่างาน ' + j.title + ' แล้ว', undo };
+      return { message: !whole ? partSaid(j, m.amount).trim() : closed ? 'ใช้ยอดจากธนาคารแทนแล้ว' : 'รับเงินค่างาน ' + j.title + ' แล้ว', undo };
+    },
+    /** A part of a job's price: money on record (`moneyId`), or an amount that is on no record yet. The job is paid when nothing is missing any more. A name of its own, so that an older version refuses it instead of closing the job. */
+    part: (a) => {
+      const j = find('jobs', a.jobId); if (!j.amount) throw new Error('ใส่ราคางานก่อน');
+      const sure = j.paid && a.moneyId && find('money', a.moneyId).jobId === j.id; if (sure) return { message: 'รับเงินครบแล้ว' };
+      const tried = a.moneyId ? null : triedOf(j.id); if (j.paid && tried) return { message: 'รับเงินครบแล้ว' };
+      if (j.paid) throw new Error('งานนี้รับเงินครบแล้ว');
+      if (a.moneyId) return actions.match({ moneyId: a.moneyId, jobId: j.id, all: a.all });
+      const amount = amountOf(a.amount, true), date = a.date ? dateOf(a.date) : today(), undo = { rows: [keep('jobs', j)], added: {} }; if (date > today()) throw new Error('วันที่ไม่ถูกต้อง');
+      const m = tried || { id: uid(), at: date + (date === today() ? stamp().slice(10) : 'T12:00'), direction: 'in', amount, who: j.client, note: j.title, category: 'ค่างาน', source: 'hand', jobId: j.id, noMatch: false, hidden: false, ref: '', seen: '', loose: false };
+      if (!tried) rows('money').push(m); undo.added.money = [m.id]; const sum = partOf(j), whole = a.all || C.paidOff(j, sum);
+      if (whole) { taxed(j, sum); Object.assign(j, { paid: true, done: '1', paidAt: date }); }
+      save('money'); save('jobs'); return { message: whole ? 'รับเงินครบแล้ว' : partSaid(j, amount).trim(), undo };
     },
     /** "Bought as planned" for one month. The tap says it happened; price and units are worked out from that day. */
     planBuy: (a) => {
@@ -1685,9 +2049,9 @@ function Service(io) {
       return { message: 'บันทึกแล้ว เป็นยอดประมาณ', undo, job: added.some((t) => !t.price) ? { prices: wantPrices() } : null };
     },
     planSkip: (a) => {
-      const month = monthOf(a.month), others = meta('skips', []).filter((m) => m !== month);
-      setMeta('skips', others.concat(month));
-      return { message: 'บันทึกแล้วว่า' + monthText(month) + 'ไม่ได้ซื้อ', undo: { meta: { skips: others } } };
+      const month = monthOf(a.month), was = meta('skips', []);
+      setMeta('skips', was.filter((m) => m !== month).concat(month));
+      return { message: 'บันทึกแล้วว่า' + monthText(month) + 'ไม่ได้ซื้อ', undo: { meta: { skips: was } } };
     },
     /** Undo. Takes hidden ids, or the `undo` object that came back with a change: earlier rows, added ids, earlier settings. */
     restore: (a) => {
@@ -1700,7 +2064,8 @@ function Service(io) {
           if (t === 'money' && seenBy(r).length) { r.jobId = ''; kept.push(r.id); } else r.hidden = true;
         });
       });
-      (a.rows || []).forEach((x) => {
+      // A row that was changed twice is in the list twice; the first is how it was.
+      (a.rows || []).filter((x, i, l) => l.findIndex((y) => y.table === x.table && y.row.id === x.row.id) === i).forEach((x) => {
         const t = allow(x.table), old = rows(t).find((r) => r.id === x.row.id), cols = Object.keys(TABLES[t]).filter((k) => x.row[k] !== undefined && !(old && t === 'inbox' && k === 'text'));
         // An answered text may have left for newer ones meanwhile; it comes back from the undo itself.
         if (!old && t !== 'trades' && t !== 'inbox') throw new Error('รายการนี้ถูกลบไปแล้ว');
@@ -1710,7 +2075,7 @@ function Service(io) {
       Object.keys(touched).forEach(save);
       // What was undone may be sent again on purpose.
       if (rows('log').length) { cache.log = []; save('log'); }
-      ['rules', 'skips', 'plan', 'settings'].forEach((k) => { if (a.meta && a.meta[k] !== undefined) setMeta(k, a.meta[k]); });
+      ['rules', 'skips', 'plan', 'settings', 'notFor', 'shut'].forEach((k) => { if (a.meta && a.meta[k] !== undefined) setMeta(k, a.meta[k]); });
       return { message: 'เลิกทำแล้ว' };
     },
     remove: (a) => {
@@ -1722,7 +2087,7 @@ function Service(io) {
       // A long job leaves with its rounds, and their income with them.
       if (a.table === 'projects') { rows('jobs').filter((j) => !j.hidden && hit.some((p) => p.id === j.proj)).forEach((j) => { undo.rows.push(keep('jobs', j)); j.hidden = true; settle(j, j, undo); }); save('jobs'); }
       // Hidden, not erased: a synced event does not come straight back. Only trades leave for good.
-      if (a.table === 'trades') cache.trades = rows('trades').filter((r) => hit.indexOf(r) < 0); else hit.forEach((r) => { r.hidden = true; if (a.table === 'jobs') settle(r, r, undo); });
+      if (a.table === 'trades') cache.trades = rows('trades').filter((r) => hit.indexOf(r) < 0); else hit.forEach((r) => { const had = a.table === 'money' && r.jobId ? partOf({ id: r.jobId }) : 0; r.hidden = true; if (a.table === 'money') refit(r, had, undo); if (a.table === 'jobs') settle(r, r, undo); });
       save(a.table); return { message: a.table === 'inbox' ? 'ลบแล้ว' : 'ลบแล้ว', undo };
     },
     settingsSave: (a) => {
@@ -1738,12 +2103,16 @@ function Service(io) {
   /** A repeat of the same request, sent because the first answer got lost, gets the first answer. Changed values replace the first try. */
   function once(req, act) {
     const rid = String(req.rid || (/^(job|money)Add$/.test(req.action) && req.id) || ''); if (!rid) return act(req) || {};
-    const body = req.action + print(JSON.stringify(Object.assign({}, req, { token: 0, rid: 0, quiet: 0, want: 0 }))), old = rows('log').find((x) => x.rid === rid);
+    // How the answer is wanted, and how often it was tried, do not make it another request.
+    const said = Object.assign({}, req); ['token', 'rid', 'quiet', 'want', 'since', 'n'].forEach((k) => delete said[k]);
+    const body = req.action + print(JSON.stringify(said)), old = rows('log').find((x) => x.rid === rid);
     if (old && old.body === body) return JSON.parse(old.reply);
     let sent = req; cur = rid; made = 0;
+    // Rounds of this very request without an answer on record: the first try stopped halfway. They go, and are added again. (Money of a first try is found and used again: `triedOf`.)
+    if (!old && req.action === 'lapAdd') { const l = rows('jobs').filter((x) => String(x.id).indexOf(rid + '-') !== 0); if (l.length !== rows('jobs').length) { cache.jobs = l; save('jobs'); } }
     if (old) { const u = JSON.parse(old.reply).undo; cache.log = rows('log').filter((x) => x !== old); save('log'); if (u) actions.restore(u); }
     // The bank has meanwhile confirmed the income of the first try: it is still this job's.
-    if (kept.length && /^job/.test(req.action) && req.moneyId === undefined) sent = Object.assign({}, req, { moneyId: kept[0] });
+    if (kept.length && /^job/.test(req.action) && req.moneyId === undefined) sent = Object.assign({}, req, { moneyId: kept[0], all: true });
     const out = act(sent) || {}, reply = Object.assign({}, out); delete reply.job;
     let text = JSON.stringify(reply);
     // A sheet cell holds 50,000 characters.
@@ -1754,15 +2123,28 @@ function Service(io) {
   const view = (req) => (req.want === 'raw' ? { raw: tables() } : { state: snapshot() });
   const print = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = (h * 33 + t.charCodeAt(i)) % 4294967296; return ':' + t.length + ':' + h; };
 
+  /** One copy of the whole sheet a month, the last six kept. */
+  function backup() {
+    const month = today().slice(0, 7), b = meta('backup', null); if (!io.backup || (b && b.month === month)) return;
+    const name = 'DooTang สำรอง ' + month; setMeta('backup', { month, name, at: new Date(io.now()).toISOString(), url: io.backup(name, 6) });
+  }
+
   return {
+    backup,
+    /** Something that failed outside of a request, shown with the troubles of the last update. */
+    trouble: (symbol, why) => { const r = meta('refresh', { at: '', errors: [] }); setMeta('refresh', Object.assign({}, r, { errors: r.errors.filter((e) => e.symbol !== symbol).concat({ symbol, why }) })); },
     /** Once for each new version of the pasted file: purchases it knows and the sheet does not, and rows that an older version sorted badly. */
     catchUp: (s) => {
+      // A copy first, as it was before this version touched anything. When that fails the timer tries again.
+      if (meta('tidied', '') !== VERSION && rows('trades').length) try { backup(); } catch (e) { /* see above */ }
       if (meta('tidied', '') !== VERSION) together(() => {
         // Texts that an older version kept although they tell of no payment.
         shown('inbox').filter((x) => x.source === 'mail' && NOTICE.test(x.text.split('\n')[0])).forEach((x) => { x.hidden = true; save('inbox'); });
+        // The time of a delivery is new here. Pictures that came before count from today, so that it is noticed when none come any more.
+        if (!meta('heard', {}).photos && (rows('money').some((m) => m.source === 'slip') || rows('trades').some((t) => t.source === 'dime'))) hear('photos');
         setMeta('tidied', VERSION);
       });
-      if (!s || !s.v || meta('caught', 0) === s.v) return;
+      if (!s || !s.v || meta('caught', 0) === s.v || lost('trades', 'id').length) return;
       together(() => {
         const used = [], have = rows('trades').slice();
         (s.trades || []).forEach((t) => { const same = have.find((x) => used.indexOf(x) < 0 && C.likeOrder(x, t)); if (same) { used.push(same); return; } rows('trades').push(Object.assign({ round: '' }, t)); save('trades'); });
@@ -1774,7 +2156,7 @@ function Service(io) {
         setMeta('caught', s.v);
       });
     },
-    seed: (s) => { if (rows('trades').length) return; cache.trades = s.trades.map((t) => ({ id: t.id, at: t.at, symbol: t.symbol, action: t.action, qty: t.qty, price: t.price, thb: t.thb, ccy: t.ccy, status: t.status, source: t.source })); save('trades'); },
+    seed: (s) => { if (rows('trades').length || lost('trades', 'id').length) return; cache.trades = s.trades.map((t) => ({ id: t.id, at: t.at, symbol: t.symbol, action: t.action, qty: t.qty, price: t.price, thb: t.thb, ccy: t.ccy, status: t.status, source: t.source })); save('trades'); },
     /** The part of a request that needs only the rows. `job` in the answer is what still has to come from outside; see `serve`. */
     handle: (req) => {
       if (!Object.prototype.hasOwnProperty.call(actions, req.action)) throw new Error('ไม่รู้จักคำสั่งนี้');
@@ -1782,7 +2164,7 @@ function Service(io) {
       // Nothing of the unfinished change is stored; the answer asks the question instead.
       // The time the owner tapped, when the request had to wait for a connection.
       const t = Number(req.t), real = new Date(io.now()).getTime(); clock = t > real - 30 * 864e5 && t < real + 3e5 ? t : 0;
-      try { extra = together(() => once(req, actions[req.action])); } catch (e) { if (e !== ASK) throw e; Object.keys(cache).forEach((t) => delete cache[t]); extra = { ask: true }; }
+      try { extra = together(() => once(req, actions[req.action])); } catch (e) { if (e !== ASK) throw e; Object.keys(cache).forEach((t) => delete cache[t]); extra = { ask: true, money: ASK.money }; }
       clock = 0; cur = '';
       return Object.assign({ ok: true }, extra, req.quiet || req.action === 'refresh' || req.action === 'month' ? {} : view(req));
     },
@@ -1794,7 +2176,7 @@ function Service(io) {
     }
   };
 }
-if (typeof module !== 'undefined') module.exports = { VERSION, Service, Outside, serve, checkHeadings, TABLES };
+if (typeof module !== 'undefined') module.exports = { VERSION, Service, Outside, serve, checkHeadings, readSheet, writeSheet, TABLES };
 
 return { Service, VERSION };
 })();

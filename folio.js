@@ -8,7 +8,9 @@ function derive() {
   // Google may still run an older version, which does not count Dime's way.
   const all = S.folio.total; if (all && all.mv === undefined) { Object.assign(all, { mv: all.value, pl: all.gain, plPct: all.gainPct }); S.folio.holdings.forEach((h) => Object.assign(h, { code: h.name, mv: h.value, usd: 0, pl: h.gain, plPct: h.gainPct, share: h.weight })); }
   D = S.folio.days; BY = Object.fromEntries(D.map((d) => [d.d, d])); LAST = D[D.length - 1] || null; H = S.folio.holdings;
-  S.spark = S.spark || {}; S.rounds = S.rounds || []; S.skipped = S.skipped || []; S.moneyFrom = S.moneyFrom || ''; stamp++;
+  // The unit of a long job is one of three words; anything else came from a hand in the sheet, and it is put into the page in many places.
+  (S.projects || []).forEach((p) => { p.unit = String(p.unit || 'คิว').replace(/[<>&"'`]/g, '').slice(0, 12); });
+  S.parts = S.parts || []; S.folio.sold = S.folio.sold || []; S.folio.sales = S.folio.sales || []; S.spark = S.spark || {}; S.rounds = S.rounds || []; S.skipped = S.skipped || []; S.moneyFrom = S.moneyFrom || ''; stamp++;
   S.free = S.free || S.money.filter((m) => m.direction === 'in' && !m.jobId && m.category !== 'ย้ายเงินตัวเอง').map((m) => ({ id: m.id, at: m.at, amount: m.amount, who: m.who || m.note }));
   if (LAST) {
     const old = LASTM; FIRSTM = D[0].d.slice(0, 7); LASTM = LAST.d.slice(0, 7);
@@ -98,7 +100,7 @@ function nextBuy() {
 /** A month without a purchase: one quiet row, so the calendar stays on the first screen. Both answers are in the sheet it opens. */
 function askRound() {
   const r = S.rounds[0]; if (!r) return '';
-  return `<button class="box r ask1" data-a="round:1"><span class="em" style="--h:#e6ecfb">🗓️</span><span><b>DCA เดือน${monthName(r.month)}${yearOf(r.month) ? ' ' : ''}แล้วหรือยัง</b><small>${r.sent ? `${dm(r.sent.at)} โอนไป Dime ${whole(r.sent.amount)}` : S.rounds.length > 1 ? `ยังไม่ระบุ ${S.rounds.length} เดือน` : 'ยังไม่มีรายการซื้อ'}</small></span><i class="go1">${IC.right}</i></button>`;
+  return `<button class="box r ask1" data-a="round:1"><span class="em" style="--h:#e6ecfb">🗓️</span><span><b>ซื้อ DCA เดือน${monthName(r.month)}${yearOf(r.month) ? ' ' : ''}หรือยัง</b><small>${r.sent ? `${dm(r.sent.at)} โอนไป Dime ${whole(r.sent.amount)}` : S.rounds.length > 1 ? `ยังไม่ได้ตอบ ${S.rounds.length} เดือน` : 'ยังไม่มีรายการซื้อ'}</small></span><i class="go1">${IC.right}</i></button>`;
 }
 const openRound = (r, again) => { F = { kind: 'round', month: r.month, date: r.date, sent: r.sent, again, rows: r.rows.map((x) => ({ symbol: x.symbol, name: x.name, amt: String(x.amount), first: true })), sel: -1, err: '' }; ui.sheet = 'round'; };
 SH.round = () => {
@@ -116,32 +118,37 @@ async function nextRound(f, work) {
 
 /* ---------- the page ---------- */
 /** "↗ 12.54% (+284.52)", as in Dime. */
-const gainOf = (h) => `${arr(h.pl)}${nf(h.plPct, 2)}% (${sg(h.pl, 2)}${nf(h.pl, 2)})`;
-const WHAT = { 'THB=X': 'ค่าเงินบาท', SPY: 'ดัชนี S&P 500', QQQ: 'ดัชนี NASDAQ', 'ปฏิทิน': 'ปฏิทิน', 'อีเมล': 'อีเมล', 'เตือน DCA': 'ปฏิทิน', 'เตือนทวงเงิน': 'ปฏิทิน' };
-const troubles = () => [...new Set((S.refresh?.errors || []).map((e) => WHAT[e.symbol] || (e.symbol === 'ราคา' ? 'ราคา' : 'ราคา ' + nm(e.symbol))))];
-const failed = () => { const L = troubles(); return priceFail || L.length ? note(`อัปเดต${!L.length ? 'ราคา' : L.length > 2 ? `ราคา ${L.length} รายการ` : esc(L.join(', ')).replace(/\w$/, '$& ')}ไม่สำเร็จ กำลังแสดงข้อมูลล่าสุดที่มี`, 'sync:1', syncing ? 'กำลังโหลด' : 'ลองใหม่', syncing) : ''; };
+const gainOf = (h, b = '') => `${arr(h.pl)}${nf(h.plPct, 2)}% (${sg(h.pl, 2)}${b}${nf(h.pl, 2)})`;
+const WHAT = { 'THB=X': 'ค่าเงินบาท', SPY: 'ดัชนี S&P 500', QQQ: 'ดัชนี NASDAQ', 'ปฏิทิน': 'ปฏิทิน', 'อีเมล': 'อีเมล', 'เตือน DCA': 'ปฏิทิน', 'เตือนทวงเงิน': 'ปฏิทิน', 'สำรองข้อมูล': 'สำรองข้อมูล' };
+const troubles = () => { const L = [...new Set((S.refresh?.errors || []).map((e) => WHAT[e.symbol] || (e.symbol === 'ราคา' ? 'ราคา' : 'ราคา ' + nm(e.symbol))))]; return L.map((x, i) => (i && /^ราคา ./.test(x) && /^ราคา ./.test(L[i - 1]) ? x.slice(5) : x)); };
+const failed = () => { const L = troubles(); return priceFail || L.length ? note(`อัปเดต${!L.length ? 'ราคา' : L.length > 2 ? `ราคา ${L.length} รายการ` : esc(L.join(' และ ')).replace(/\w$/, '$& ')}ไม่สำเร็จ กำลังแสดงข้อมูลล่าสุดที่มี`, 'sync:1', syncing ? 'กำลังโหลด' : 'ลองใหม่', syncing) : ''; };
+/** Prices that stay old although no update failed. */
+const oldPrice = () => { const s = S.sources || {}, k = ['funds', 'stocks', 'rate'].find((x) => s[x]?.late); return k ? note(`${{ funds: 'ราคากองทุน', stocks: 'ราคาหุ้น', rate: 'ค่าเงินบาท' }[k]}ล่าสุด${s[k].day ? ' ' + dm(s[k].day) : 'ยังไม่มี'} ตัวเลขอาจยังไม่ตรง`, 'sync:1', syncing ? 'กำลังโหลด' : 'ลองใหม่', syncing) : ''; };
+/** What was sold and is no longer held. The money counts in the total, so it can be looked up. */
+const soldRow = () => { const L = S.folio.sold; if (!L.length) return ''; const n = L.reduce((a, x) => a + x.realized, 0); return `<button class="box r ask1 sold" data-a="sold:1"><span><b>ขายหมดแล้ว</b><small>${L.length} รายการ</small></span><b class="${tone(n)}">${cur(n, 1)}</b></button>`; };
+SH.sold = () => ({ title: 'ขายหมดแล้ว', body: `<div class="box sl">${S.folio.sold.map((x) => `<button class="r hr" data-a="asset:${esc(x.symbol)}">${logo(x.symbol, x.name)}<span><b>${esc(x.name)}</b><small>ขาย ${dm(x.at)}${yearOf(x.at)}</small></span><span><b class="${tone(x.realized, 2)}">${cur(x.realized, 1, 2)}</b><span class="d ${tone(x.realized, 2)}">${arr(x.realized)}${nf(x.realizedPct, 2)}%</span></span></button>`).join('')}</div>` });
 /** The market was still open when these prices were read. */
 const OPEN = 'ตลาดเปิดอยู่';
 const estText = () => `NAV กองทุนล่าสุด ${dm(S.folio.navUntil)} หลังจากนั้นเป็นค่าประมาณ`;
 function foot() {
   const est = S.trades.filter((t) => t.source === 'plan').length, until = `ซื้อล่าสุด ${dm(S.folio.lastTrade)}${est ? ` · เป็นยอดประมาณ ${est} รายการ` : ''}`;
-  const far = days(bkk(), S.folio.lastTrade) > 40, L = [[S.refresh ? `อัปเดตราคา ${clock(S.refresh.at)}` : '', far ? '' : until].filter(Boolean).join(' · '), LAST.est && S.folio.navUntil ? estText() : ''].filter(Boolean);
+  const far = days(bkk(), S.folio.lastTrade) > 40, L = [[S.refresh ? `อัปเดตราคา ${clock(S.refresh.at)}` : '', far ? '' : until].filter(Boolean).join(' · '), LAST.est && S.folio.navUntil ? estText() : '', S.folio.pending?.length ? `มี ${S.folio.pending.length} รายการรอราคา ใช้ราคาที่ซื้อไปก่อน กราฟจะนับเมื่อราคาออก` : ''].filter(Boolean);
   return `${far ? '<div class="gap"></div>' + note(until, 'dime:1', 'เพิ่มจาก Dime') : ''}${L.length ? `<p class="nt end">${L.join('<br>')}</p>` : ''}`;
 }
 V.home = () => {
   if (!LAST) return `${hd()}<section class="card"><div class="hero em0"><strong class="k">${S.trades.length ? 'ยังโหลดราคาไม่ได้' : 'ยังไม่มีรายการซื้อ'}</strong><p>${S.trades.length ? `มีรายการซื้อ ${S.trades.length} รายการ ลองอัปเดตราคาอีกครั้ง` : 'เพิ่มรายการจาก Dime แล้วจะเห็นกำไรรายวัน กราฟ และปฏิทิน'}</p></div>${S.trades.length ? `<button class="go" data-a="sync:1" ${syncing ? 'disabled' : ''}>${syncing ? 'กำลังอัปเดต' : 'อัปเดตราคา'}</button>` : '<button class="go" data-a="dime:1">เพิ่มจาก Dime</button>'}</section>`;
   const mv = [...H].sort((a, b) => Math.abs(LAST.by[b.symbol] || 0) - Math.abs(LAST.by[a.symbol] || 0));
   return `${hd()}
-  <section class="card" id="big"><div class="hero" data-v="${LAST.d}">${hero()}</div><div id="ch">${chart()}</div><div class="rg"><p data-v="${ui.r}">${reach()}</p><div class="sg">${RANGES.map(([k]) => `<button class="${ui.r === k ? 'on' : ''}" aria-pressed="${ui.r === k}" data-a="r:${k}">${rname(k, 1)}</button>`).join('')}</div></div></section>
-  ${failed()}${askRound()}${cal()}
+  <section class="card" id="big"><div class="hero" data-v="${LAST.d}">${hero()}</div><div id="ch">${chart()}</div><div class="rg"><p data-v="${ui.r}">${reach()}</p><div class="sg">${RANGES.map(([k]) => `<button class="${ui.r === k ? 'on' : ''}" aria-pressed="${ui.r === k}" data-a="r:${k}">${rname(k, 1)}</button>`).join('')}</div>${ui.r === 'ALL' && Math.abs(earned(within('ALL')) - S.folio.total.pl) >= 1 ? '<div class="why1">กำไรด้านบนคิดแบบ Dime ส่วนกราฟรวมปันผล ค่าเงิน และกำไรที่ขายแล้ว</div>' : ''}</div></section>
+  ${failed() || oldPrice()}${askRound()}${cal()}
   ${mv.length ? sec('mv', `ขึ้นลง${isNow() ? 'วันนี้' : ' ' + wdm(LAST.d)}`) + `<div class="mv" data-k="mv">${mv.map((h) => { const v = LAST.by[h.symbol] || 0; return `<button data-a="asset:${esc(h.symbol)}" data-key="mv-${esc(h.symbol)}"><b>${esc(h.name)}</b><small>${whole(h.mv)}</small>${mini(S.spark[h.symbol], 84, 34, true)}<span class="chip ${tone(v)}">${arr(v)}${cur(v)}</span></button>`; }).join('')}</div>` : ''}
   ${nextBuy()}
-  ${mv.length ? sec('own', 'สินทรัพย์ที่ถือ', `<span>${H.length} รายการ</span>`) + `<div class="ls">${H.map((h) => `<button class="r hr" data-a="asset:${esc(h.symbol)}">${logo(h.symbol, h.name)}<span><b>${esc(h.code).replace(/-/g, '\u2011')}</b><small>${nf(h.share, 2)}%${h.usd ? ` · $${nf(h.usd, 2)}` : ''}</small></span><span><b>${cur(h.mv, 0, 2)}</b><span class="d ${tone(h.pl, 2)}">${gainOf(h)}</span></span></button>`).join('')}</div>` : ''}
+  ${mv.length ? sec('own', 'สินทรัพย์ที่ถือ', `<span>${H.length} รายการ</span>`) + `<div class="ls">${H.map((h) => `<button class="r hr" data-a="asset:${esc(h.symbol)}">${logo(h.symbol, h.name)}<span><b>${esc(h.name)}</b><small>${h.wait ? `รอราคา ${whole(h.wait.thb)}` : `${h.kind === 'fund' ? 'กองทุน' : esc(h.code)} · ${nf(h.share, 1)}%`}</small></span><span><b>${cur(h.mv, 0, 2)}</b><span class="d ${tone(h.pl, 2)}">${gainOf(h)}</span></span></button>`).join('')}</div>` : ''}${soldRow()}
   ${foot()}`;
 };
 
 /* ---------- sheets ---------- */
-const sum = (n, s, sub, d = 0) => `<div class="sm" data-v="${ui.id}"><strong class="${s ? tone(n, d) : ''}">${cur(n, s, d)}</strong><p>${sub}</p></div>`;
+const sum = (n, s, sub, d = 0) => `<div class="sm" data-v="${esc(ui.id)}"><strong class="${s ? tone(n, d) : ''}">${cur(n, s, d)}</strong><p>${sub}</p></div>`;
 SH.day = () => {
   const x = BY[ui.id]; if (!x) return null;
   const i = D.indexOf(x), L = Object.entries(x.by).sort((a, b) => (x.pl > 0 ? b[1] - a[1] : a[1] - b[1])), mx = Math.max(...L.map((e) => Math.abs(e[1])), 1), est = S.trades.some((t) => t.source === 'plan' && t.at.startsWith(x.d));
@@ -155,25 +162,29 @@ SH.dca = () => ({ title: 'DCA รอบถัดไป', left: '<button class="l
 const DID = { buy: 'ซื้อ', sell: 'ขาย', dividend: 'ปันผล', switchIn: 'สับเปลี่ยนเข้า', switchOut: 'สับเปลี่ยนออก' };
 const did = (t) => (t.action === 'dividend' && t.thb < 0 ? 'ภาษีปันผล' : DID[t.action] || '');
 const ofAsset = (s) => S.trades.filter((t) => t.symbol === s || t.symbol + '-E' === s); // a fund that changed class keeps its purchases under the old code
+const pastOf = (h) => { const L = ofAsset(h.symbol), some = ui.all ? L : L.slice(0, 5); return `<h3>ประวัติ · ซื้อ ${h.buys} ครั้ง</h3><div class="box tr">${some.map((t) => `<button class="r" data-a="trade:${esc(t.id)}"><span><b>${did(t)}</b><small>${wdm(t.at)}${yearOf(t.at)}${t.source === 'plan' ? ' ยอดประมาณ' : ''}</small></span><b>${t.thb ? exact(t.thb) : nf(t.qty, 2) + ' หน่วย'}</b></button>`).join('')}${L.length > some.length ? `<button class="more" data-a="alltrades:1">ดูทั้งหมด ${L.length} รายการ</button>` : ''}</div>`; };
+/** Nothing of it is left: what it brought instead of what it is worth. */
+const soldAsset = (x) => (!x ? null : { title: x.name, left: '<button class="lk" data-a="sold:1">กลับ</button>', body: `${sum(x.realized, 1, `กำไรที่ขายแล้ว <span class="d ${tone(x.realized, 2)}">${arr(x.realized)}${nf(x.realizedPct, 2)}%</span>${x.code === x.name ? '' : '<br>' + esc(x.code).replace(/-/g, '\u2011')}`, 2)}<div class="box dl"><div><span>ต้นทุน</span><b>${cur(x.cost, 0, 2)}</b></div><div><span>ขายได้</span><b>${cur(x.thb, 0, 2)}</b></div>${x.income ? `<div><span>ปันผล</span><b>${cur(x.income, 0, 2)}</b></div>` : ''}<div><span>ขายครั้งสุดท้าย</span><b>${dm(x.at)}${yearOf(x.at)}</b></div></div>${x.short ? '<p class="nt in0">รายการซื้อไม่ครบ กำไรนี้จึงสูงกว่าจริง</p>' : ''}
+  ${pastOf(x)}` });
 SH.asset = () => {
-  const h = hold(ui.id); if (!h) return null;
-  const n = S.dca.rows.find((r) => r.symbol === h.symbol) || {}, p = S.spark[h.symbol] || [], L = ofAsset(h.symbol), some = ui.all ? L : L.slice(0, 5), fund = h.kind === 'fund', up = p.length > 1 && +p[0] ? (p[p.length - 1] / p[0] - 1) * 100 : null;
-  return { title: h.code, body: `${sum(h.mv, 0, `${h.usd ? `≈ $${nf(h.usd, 2)} ` : ''}<span class="d ${tone(h.pl, 2)}">${gainOf(h)}</span>`, 2)}<div class="box pc1">${mini(p, width() - 76, 112)}<p>${fund ? 'NAV' : 'ราคา'} ${p.length} วันล่าสุด${up === null ? '' : `<b class="${tone(up, 2)}">${up > 0 ? '+' : up < 0 ? '−' : ''}${nf(Math.abs(up), 2)}%</b>`}</p></div>${fund && LAST.est ? `<p class="nt in0">${estText()}</p>` : ''}<div class="box dl"><div><span>ต้นทุน</span><b>${cur(h.mv - h.pl, 0, 2)}</b></div><div><span>จำนวน</span><b>${h.qty.toLocaleString('en-US', { maximumFractionDigits: 7 })}</b></div><div><span>สัดส่วนในพอร์ต</span><b>${nf(h.share, 2)}%</b></div><div><span>DCA รอบถัดไป</span><b>${n.amount ? cur(n.amount) : 'ยังไม่ต้องซื้อ'}</b></div></div>
-  <h3>ประวัติ · ซื้อ ${h.buys} ครั้ง</h3><div class="box tr">${some.map((t) => `<button class="r" data-a="trade:${esc(t.id)}"><span><b>${did(t)}</b><small>${wdm(t.at)}${yearOf(t.at)}${t.source === 'plan' ? ' ยอดประมาณ' : ''}</small></span><b>${t.thb ? exact(t.thb) : nf(t.qty, 2) + ' หน่วย'}</b></button>`).join('')}${L.length > some.length ? `<button class="more" data-a="alltrades:1">ดูทั้งหมด ${L.length} รายการ</button>` : ''}</div>` };
+  const h = hold(ui.id); if (!h) return soldAsset(S.folio.sold.find((x) => x.symbol === ui.id));
+  const n = S.dca.rows.find((r) => r.symbol === h.symbol) || {}, p = S.spark[h.symbol] || [], fund = h.kind === 'fund', up = p.length > 1 && +p[0] ? (p[p.length - 1] / p[0] - 1) * 100 : null;
+  return { title: h.name, body: `${sum(h.mv, 0, `<span class="d ${tone(h.pl, 2)}">${gainOf(h, '฿')}</span><br>${esc(h.code).replace(/-/g, '\u2011')}${h.usd ? ` · $${nf(h.usd, 2)}` : ''}`, 2)}<div class="box pc1">${mini(p, width() - 76, 112)}<p>${fund ? 'NAV' : 'ราคา'} ${p.length} วันล่าสุด${up === null ? '' : `<b class="${tone(up, 2)}">${up > 0 ? '+' : up < 0 ? '−' : ''}${nf(Math.abs(up), 2)}%</b>`}</p></div>${h.wait ? `<p class="nt in0">รอราคา ${whole(h.wait.thb)} ใช้ราคาที่ซื้อไปก่อน</p>` : ''}${fund && LAST.est ? `<p class="nt in0">${estText()}</p>` : ''}<div class="box dl"><div><span>ต้นทุน</span><b>${cur(h.mv - h.pl, 0, 2)}</b></div><div><span>จำนวน${fund ? 'หน่วย' : 'หุ้น'}</span><b>${h.qty.toLocaleString('en-US', { maximumFractionDigits: 7 })}</b></div><div><span>สัดส่วนในพอร์ต</span><b>${nf(h.share, 2)}%</b></div><div><span>DCA รอบถัดไป</span><b>${n.amount ? cur(n.amount) : 'ยังไม่ต้องซื้อ'}</b></div>${h.realized ? `<div><span>กำไรที่ขายแล้ว</span><b class="${tone(h.realized, 2)}">${cur(h.realized, 1, 2)}</b></div>` : ''}</div>
+  ${pastOf(h)}` };
 };
 /** One purchase. The only place where it can be deleted, so a slip of the finger on the list cannot do it. */
 SH.trade = () => {
-  const t = S.trades.find((x) => x.id === ui.tid); if (!t) return null;
+  const t = S.trades.find((x) => x.id === ui.tid); if (!t) return null; const gain = S.folio.sales.find((x) => x.id === t.id);
   const row = (k, v) => `<div class="r kv"><span>${k}</span><b>${v}</b></div>`, qty = (n) => n.toLocaleString('en-US', { maximumFractionDigits: 7 });
   return { title: `${did(t)} ${nm(t.symbol)}`, left: `<button class="lk" data-a="asset:${esc(ui.id)}">กลับ</button>`,
-    body: `<div class="sm"><strong>${t.thb ? exact(t.thb) : qty(t.qty) + ' หน่วย'}</strong><p>${full(t.at)}${yearOf(t.at)}${t.source === 'plan' ? ' ยอดประมาณจากแผน' : ''}</p></div>${t.action === 'dividend' ? '' : `<div class="box">${t.qty ? row('จำนวน', qty(t.qty) + (t.ccy === 'USD' ? ' หุ้น' : ' หน่วย')) : ''}${t.price ? row('ราคาต่อหน่วย', (t.ccy === 'USD' ? '$' : '฿') + t.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })) : ''}</div>`}`,
+    body: `<div class="sm"><strong>${t.thb ? exact(t.thb) : qty(t.qty) + ' หน่วย'}</strong><p>${full(t.at)}${yearOf(t.at)}${t.source === 'plan' ? ' ยอดประมาณจากแผน' : ''}</p></div>${t.action === 'dividend' ? '' : `<div class="box">${t.qty ? row('จำนวน', qty(t.qty) + (t.ccy === 'USD' ? ' หุ้น' : ' หน่วย')) : ''}${t.price ? row('ราคาต่อหน่วย', (t.ccy === 'USD' ? '$' : '฿') + t.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })) : ''}${gain ? row('กำไร', `<span class="${tone(gain.gain, 2)}">${cur(gain.gain, 1, 2)}</span>`) : ''}</div>`}`,
     foot: wb('bt rd wide', 'deltrade:' + t.id, 'ลบรายการนี้') };
 };
 
 const goMonth = (m) => { ui.m = m > LASTM ? LASTM : m < FIRSTM ? FIRSTM : m; };
 Object.assign(act, {
   r: (v) => { if (v === ui.r) return; const from = bent || DRAWN.P; ui.r = v; draw(); morphLine(from); }, v: (v) => { ui.v = v; }, month: (v) => { goMonth(v); ui.v = 'm'; }, go: (n) => goMonth(step(n)), mv: (v) => { turn(+v); act.go(+v); },
-  day: (v) => { ui.sheet = 'day'; ui.id = v; ui.v = 'm'; goMonth(v.slice(0, 7)); }, dca: () => { ui.sheet = 'dca'; }, asset: (v) => { ui.sheet = 'asset'; if (ui.id !== v) ui.all = false; ui.id = v; }, trade: (id) => { ui.sheet = 'trade'; ui.tid = id; }, alltrades: () => { ui.all = true; },
+  day: (v) => { ui.sheet = 'day'; ui.id = v; ui.v = 'm'; goMonth(v.slice(0, 7)); }, dca: () => { ui.sheet = 'dca'; }, asset: (v) => { ui.sheet = 'asset'; if (ui.id !== v) ui.all = false; ui.id = v; }, trade: (id) => { ui.sheet = 'trade'; ui.tid = id; }, sold: () => { ui.sheet = 'sold'; }, alltrades: () => { ui.all = true; },
   round: (v) => openRound(v === 'now' ? { month: S.dca.next.slice(0, 7), date: S.dca.next, rows: buys() } : S.rounds[0]),
   reask: (m) => { const r = S.skipped.find((x) => x.month === m); if (r) openRound(r, true); },
   okplan: () => { const { budget, day, targets } = S.plan; tap('okplan:1', 'planSave', { budget, day, targets }); },

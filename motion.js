@@ -63,6 +63,8 @@ function roll() {
     step(t0);
   });
 }
+/** What is at the top of the screen now, first the one the eye is on. */
+const anchors = () => { const y = $('#bar').offsetHeight; return [...live().querySelectorAll('.r,.dy,.t')].map((e) => [e, e.getBoundingClientRect().top]).filter(([, t]) => t >= y).slice(0, 8); };
 /** Where things stand before a section folds or unfolds. */
 function folded(k) {
   const e = $(`[data-key="t-${k}"]`)?.nextElementSibling; if (!e) return null; const next = e.nextElementSibling, r = e.getBoundingClientRect(), s = getComputedStyle(e);
@@ -104,7 +106,7 @@ function showSheet(name, title, html, rec, tall, way = 0) {
     sh = { ov: box.firstChild, el: box.lastChild };
   }
   const { el } = sh, h0 = el.offsetHeight, body = $('.in:not(.old)', el), f0 = fresh ? 0 : $('.ft', body)?.offsetHeight || 0;
-  clearTimeout(sh.end); sh.name = name; el.classList.toggle('rec', !!rec); el.classList.toggle('calm', rec === 'calm'); el.classList.toggle('tall', !!tall); el.setAttribute('aria-label', title);
+  clearTimeout(sh.end); sh.name = name; sh.at = ui.sheet; el.classList.toggle('rec', !!rec); el.classList.toggle('calm', rec === 'calm'); el.classList.toggle('tall', !!tall); el.setAttribute('aria-label', title);
   if (fresh) body.innerHTML = html;
   else if (other) {
     const old = body.cloneNode(true); old.classList.add('old'); old.inert = true; old.style.height = h0 + 'px'; old.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
@@ -167,14 +169,15 @@ const speed = (h, now) => { const t = h.trail.filter((p) => now - p[0] < 90); re
 const track = (h, v, now) => { h.trail.push([now, v]); if (h.trail.length > 12) h.trail.shift(); };
 function grabSheet(y) {
   if (!sh || (sh.out && !sh.loose)) return null;
-  const at = lowered(); if (sh.out) { sh.out = false; clearTimeout(sh.end); ui.sheet = sh.name; }
+  const at = lowered(); if (sh.out) { sh.out = false; clearTimeout(sh.end); ui.sheet = sh.at; $('#to [data-a^="goon"]')?.parentElement.remove(); }
   sh.held = true; slide(at, 0); return { kind: 'sheet', y, at, trail: [] };
 }
 function dragSheet(h, y, now) { const d = h.at + y - h.y; track(h, y, now); slide(d < 0 ? -rubber(-d, 200) : d, 0); }
 function dropSheet(h, y, now, cancel) {
   if (!sh) return; sh.held = false;
   const d = h.at + y - h.y, v = speed(h, now);
-  if (!cancel && (v > .11 || (d > sh.el.offsetHeight * .3 && v > -.11)) && d > 4) { act.close(); draw(); } else slide(0, 320);
+  // A short pull is not a wish to close: it needs some speed and some way.
+  if (!cancel && ((v > .4 && d > 24) || (d > sh.el.offsetHeight * .3 && v > -.11))) { act.close(); draw(); } else slide(0, 320);
 }
 function scrubAt(x) { block = true; scrub(x); }
 document.addEventListener('pointerdown', (e) => {

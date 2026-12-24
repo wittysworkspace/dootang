@@ -11,8 +11,9 @@ const baht = (n) => '฿' + nf(n, dec(n)), whole = (n) => '฿' + nf(n);
 const near = (n, d) => Math.round(n * 10 ** d), sg = (n, d = 0) => (near(n, d) > 0 ? '+' : near(n, d) < 0 ? '−' : ''), signed = (n) => sg(n) + whole(n);
 const tone = (n, d = 0) => (near(n, d) > 0 ? 'up' : near(n, d) < 0 ? 'dn' : 'fl');
 const cur = (n, sign, d = 0) => `<span class="m">${sign ? sg(n, d) : ''}<i>฿</i>${nf(n, d)}</span>`, exact = (n) => cur(n, 0, dec(n));
-/** What a job brings in: what really came when it is paid, otherwise the price less the tax the client keeps back. */
-const worth = (j) => (j.paid && j.got) || (j.due ?? j.amount), total = (l) => l.reduce((n, x) => n + worth(x), 0);
+const r2 = (n) => Math.round(n * 100) / 100;
+/** What a job brings in: what really came when it is paid, otherwise what is still owed: the price less the tax the client keeps back, less what came in already. */
+const worth = (j) => (j.paid && j.got) || (!j.paid && j.left !== undefined ? j.left : j.due ?? j.amount), total = (l) => l.reduce((n, x) => n + worth(x), 0);
 /** For a small cell: 123,456 does not fit, 123K does. */
 const short = (n) => { const a = Math.abs(n); return a >= 999500 ? nf(a / 1e6, a < 99.5e5 ? 1 : 0) + 'M' : a >= 99950 ? nf(a / 1e3) + 'K' : nf(a); };
 /** Whole baht for each part, so that what is shown adds up to the shown total. */
@@ -71,7 +72,7 @@ const IC = {
   'chart-line': LU('<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/>'),
   briefcase: LU('<path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/>'),
   wallet: LU('<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>'),
-  check: LU('<path d="M20 6 9 17l-5-5"/>'), x: LU('<path d="M18 6 6 18M6 6l12 12"/>'),
+  find: LU('<circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.5-4.5"/>'), check: LU('<path d="M20 6 9 17l-5-5"/>'), x: LU('<path d="M18 6 6 18M6 6l12 12"/>'),
   set: LU('<path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>'), inbox: LU('<path d="M12 3v12M8 11l4 4 4-4"/><path d="M4 14v4a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-4"/>')
 };
 const SPACEX = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M24 7.417C8.882 8.287 1.89 14.75.321 16.28L0 16.583h2.797C10.356 9.005 21.222 7.663 24 7.417zm-17.046 6.35c-.472.321-.945.68-1.398 1.02l2.457 1.796h2.778zM2.948 10.8H.189l3.25 2.381c.473-.321 1.02-.661 1.512-.945Z"/></svg>';
